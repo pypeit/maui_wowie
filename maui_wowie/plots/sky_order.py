@@ -12,7 +12,8 @@ frame: PypeIt's heliocentric correction is removed by dividing by the
 ``VEL_CORR`` factor, as is appropriate for sky emission.
 
 By default the script plots order 53 of the UT 1997-05-09 observations of
-Q1645+5520.
+Q1645+5520, over 6705-6750 A (``--wave_range``; ``--full_order`` plots the
+whole order).
 
 Usage::
 
@@ -35,6 +36,9 @@ REDUX_DIR = os.path.join('/Users/xavier/Astronomy/data/MauiWowie/HIRES',
 # Defaults for the target and the echelle order
 TARGET = 'Q1645+5520'
 ORDER = 53
+
+# Default wavelength range to plot (observatory-frame vacuum Angstroms)
+WAVE_RANGE = (6705., 6750.)
 
 # Default output file
 OUTFILE = 'sky_1997-05-09_Q1645+5520_order53.png'
@@ -59,6 +63,11 @@ def get_parser():
     parser.add_argument('--date', type=str, default=None,
                         help='UT date for the plot label (YYYY-MM-DD).  '
                              'Default is taken from the spec1d header.')
+    parser.add_argument('--wave_range', type=float, nargs=2,
+                        default=list(WAVE_RANGE), metavar=('WMIN', 'WMAX'),
+                        help='Wavelength range to plot (Angstroms).')
+    parser.add_argument('--full_order', default=False, action='store_true',
+                        help='Plot the full order; ignores --wave_range.')
     parser.add_argument('--outfile', type=str, default=OUTFILE,
                         help='Output figure file.  A relative path is '
                              'written to the reduction folder.')
@@ -118,6 +127,15 @@ def main(args):
         raise FileNotFoundError(f'No spec1d files for {args.target} in '
                                 f'{args.redux_dir}/Science')
 
+    # Wavelength range to plot; None means the full order
+    wave_range = None if args.full_order else sorted(args.wave_range)
+
+    def in_range(wave):
+        """Select the pixels within the requested wavelength range."""
+        if wave_range is None:
+            return np.isfinite(wave)
+        return (wave >= wave_range[0]) & (wave <= wave_range[1])
+
     fig, ax = plt.subplots(figsize=(11, 5))
 
     # Plot each exposure
@@ -135,7 +153,9 @@ def main(args):
         # Label each exposure by its KOA identifier and exposure time
         koaid = os.path.basename(f).split('_')[1].split('-')[0]
         label = f'{koaid} ({header["EXPTIME"]:.0f} s)'
-        ax.plot(wave[gpm], sky[gpm], lw=0.6, alpha=0.7, label=label)
+        # Only plot the requested range, so the y-axis scales to it
+        use = gpm & in_range(wave)
+        ax.plot(wave[use], sky[use], lw=0.6, alpha=0.7, label=label)
         waves.append(np.where(gpm, wave, np.nan))
         skies.append(np.where(gpm, sky, np.nan))
 
@@ -146,7 +166,8 @@ def main(args):
     # nearly identical, so average pixel by pixel.
     mean_wave = np.nanmean(np.array(waves), axis=0)
     mean_sky = np.nanmean(np.array(skies), axis=0)
-    ax.plot(mean_wave, mean_sky, color='k', lw=0.9,
+    use = np.isfinite(mean_wave) & np.isfinite(mean_sky) & in_range(mean_wave)
+    ax.plot(mean_wave[use], mean_sky[use], color='k', lw=0.9,
             label=f'Mean of {len(skies)}')
 
     # Labels
@@ -154,7 +175,10 @@ def main(args):
     ax.set_ylabel(r'Sky (e$^-$ s$^{-1}$ pixel$^{-1}$)')
     ax.set_title(f'Keck/HIRES  UT {date}  {args.target}  '
                  f'Echelle order {args.order}')
-    ax.set_xlim(np.nanmin(mean_wave), np.nanmax(mean_wave))
+    if wave_range is None:
+        ax.set_xlim(np.nanmin(mean_wave), np.nanmax(mean_wave))
+    else:
+        ax.set_xlim(*wave_range)
     ax.legend(loc='upper left', fontsize='small')
     ax.minorticks_on()
     fig.tight_layout()

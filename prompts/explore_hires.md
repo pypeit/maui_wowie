@@ -85,7 +85,10 @@ and order.  As always, do so by creating a Python script and placing it in the `
 Log your work in the Logs section below.
 Use Opus 5.5 if you can.
 
-7. 
+7.  This is very good.  Please remake the plot for this example to show wavelengths
+6705-6750 A.  Over-write the previous plot.
+Log your work in the Logs section below.
+Use Opus 5.5 if you can.
 
 ## Q&A
 
@@ -499,3 +502,16 @@ of the one exposure, the mean is dominated by 49499 at 6715-6720 A.
 Note: the heliocentric correction PypeIt applied (and that I removed) used
 the B1950 header coordinates (see prompt #3 log). It cancels out here
 because the same factor is divided back out.
+
+#### 2026-11-19 -- Prompt #7: order 53 sky plot, 6705-6750 A
+
+Changed `maui_wowie/plots/sky_order.py`: new `--wave_range WMIN WMAX`
+option, defaulting to 6705 6750 so that the default run reproduces this
+figure, and `--full_order` to plot the whole order as in prompt #6. Only
+pixels inside the range are plotted, so the y-axis scales to the range.
+Reran with `conda run -n pypeit14 python -m maui_wowie.plots.sky_order`,
+which overwrote
+`.../1997-05-09_Q1645+5520/keck_hires_orig_A/sky_1997-05-09_Q1645+5520_order53.png`.
+Nothing else changed (same data, units and wavelength frame as prompt #6).
+The y-range is unchanged (peak 0.100 e-/s/pix at 6716.6 A in
+HI.19970509.49499), because that line lies inside the new range.

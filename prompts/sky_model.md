@@ -1,0 +1,953 @@
+# Sky model for the Maui Wowie
+
+## Goals
+
+We now with to develop a sky model for Keck observations *without* the Maui Wowie signal.
+We will do so for various spectrographs:
+
+- Keck HIRES
+- Keck LRIS
+- Keck DEIMOS
+- Keck ESI
+
+Our goal is to save to disk a series of sky spectra for each spectrograph.
+The data need not be flux calibrated.
+We will primarily use it to distinguish Earth sky emission from the Maui Wowie signal.
+
+## Context
+
+### Maui Wowie signal
+
+See the `explore_hires.md` prompt for more information on the Maui Wowie signal.
+
+### Data for development
+
+The PypeIt Development Suite contains raw data for all of the main Keck spectrographs for searching for the Maui Wowie signal.  It is located in 
+`Projects/PypeIt/PypeIt-development-suite/`
+You may need to reduce most of the Keck data with PypeIt to get the sky spectra.
+You can use calls to the `pypeit_test` script in the main folder.
+
+### Archived Sky spectra
+
+The PypeIt package contains a number of archived sky spectra.  These are located in the `pypeit/pypeit/data/sky_spec` folder.  That includes sky spectra from the LRIS spectrograph and also
+a high-resolution sky spectrum from Paranal: `paranal_sky.fits`.
+
+## Data
+
+Place any data that you download into the `/Users/xavier/Astronomy/data/MauiWowie/HIRES` folder
+Make sub-folders for each individual target.  Name by date and object name.
+
+## Code
+
+If you write code for any of the analysis (likely), use Python and 
+put the files in `maui_wowie/sky_model/`.
+
+Follow the guidelines described in `Projects/PypeIt/PypeIt/AGENTS.md`.
+Also:
+- Use inline comments to explain the code.
+- Place imports at the top of modules
+- Include detailed doc strings
+
+Use the `conda` environment `pypeit14` when you need to run any code
+or install packages.
+
+## Prompts
+
+### Prep
+
+1. Read the files given in the Context section above.
+Then discuss with me the goals of the project and how 
+we should achieve them.
+Post comments and questions in the Q&A/Prep section below.
+Use Fable.  Log your work in Logs.
+
+2. I have read your comments and questions in the Q&A/Prep section below.
+See my answers to your questions.  Then continue the discussion.
+Use Fable.  Log your work in Logs.
+
+3. I have read your next round of comments and questions in the Q&A/Prep section below.
+See my answers to your questions.  Then continue the discussion as needed.
+When we are done, you will write a set of prompts to execute the reductions
+and perform the analysis.
+Use Fable.  Log your work in Logs.
+
+### Reduce
+
+The reductions to run, as agreed in Q&A/Prep.  All `pypeit_test` output
+goes to the usual `PypeIt-development-suite/REDUX_OUT` folder.  Restrict
+all work to setups that cover part of 5000-7500 Ang.  Skip LRIS blue and
+the HIRES UV setups.  If you have questions, put them in a `Q&A/Reduce`
+section.  Log your work in `Logs/Reduce`.
+
+1. Build an inventory of the dev-suite data we will use.  Write
+`maui_wowie/sky_model/inventory.py` to read the raw headers of
+`keck_hires`, `keck_hires_orig`, `keck_esi`, `keck_lris_red`,
+`keck_lris_red_orig`, `keck_lris_red_mark4` and `keck_deimos` and make
+a table with one row per on-sky object frame: spectrograph, setup
+folder, file, target, UT date and time, exposure time, airmass, binning,
+slit or mask, and whether `pypeit_test` supports the setup (from
+`test_scripts/setups.py`).  Identify object frames by frame type, not by
+exposure time.  Save the table in
+`/Users/xavier/Astronomy/data/MauiWowie/sky_model/`.  Report the number
+of object frames of 250 s or more and the number of nights per setup.
+Do not reduce anything yet.
+Use Opus 5.6.  Log your work in Logs.
+
+2. Reduce the HIRES data.  Write `maui_wowie/sky_model/run_devsuite.py`,
+a script that calls `pypeit_test reduce` in the `pypeit14` environment
+for a given instrument and list of setups, so that every reduction can
+be repeated.  Use it to reduce the 11 red `keck_hires` setups and the
+two red `keck_hires_orig` setups (`red97` and `red`).  Use up to 4
+threads.  Report, per setup: whether it completed, the run time, the
+orders reduced and the wavelength range covered (from the `spec1d`
+files), and which setups have no coverage in 5000-7500 Ang.  Do not
+change PypeIt or the dev suite to get past a failure; report it instead.
+Use Opus 5.6.  Log your work in Logs.
+
+3. Reduce the ESI data.  Use `run_devsuite.py` for `Ech_1x1`.  The
+folders `1arc_1x1`, `50arc_1x1` and `75arc_1x1` are not supported by
+`pypeit_test`: for these, write `maui_wowie/sky_model/run_esi.py` to run
+`pypeit_setup` and `run_pypeit`, with the output in
+`REDUX_OUT/keck_esi/<setup>` to match the dev-suite layout.  Drop
+standard stars as we did for HIRES.  Report as in prompt #2.
+Use Opus 5.6.  Log your work in Logs.
+
+4. Reduce the LRIS red data for all three detectors (`keck_lris_red`,
+`keck_lris_red_orig`, `keck_lris_red_mark4`) with `run_devsuite.py`.
+Use the inventory and the grating and central wavelength to skip setups
+that cannot reach below 7500 Ang, and say which ones you skipped.
+Report as in prompt #2, with the wavelength range of each slit.
+Use Opus 5.6.  Log your work in Logs.
+
+5. Reduce the DEIMOS data with `run_devsuite.py`: `1200G_M_7750`,
+`1200G_M_5500`, `830G_L_8100`, `830G_LVM_8400`, `830G_M_8100_26`,
+`830G_M_8500`, `830G_M_9000_dither`, `600ZD_M_6500` and `600ZD_tilted`.
+Check the free disk space first and report the size of the output.
+Use 2 threads unless memory allows more.  Report as in prompt #2.
+Use Opus 5.6.  Log your work in Logs.
+
+### Sky models
+
+The analysis, as agreed in Q&A/Prep.  Sky spectra are in vacuum
+wavelengths in the observatory frame (no heliocentric correction), in
+counts per second, not flux calibrated.  Products go in
+`/Users/xavier/Astronomy/data/MauiWowie/sky_model/<spectrograph>/`.
+Code goes in `maui_wowie/sky_model/`, plotting scripts in
+`maui_wowie/plots/`.  If you have questions, put them in a
+`Q&A/Sky models` section.  Log your work in `Logs/Sky models`.
+
+1. Write the extraction code and test it on one HIRES setup that covers
+6700-6750 Ang.  Create `maui_wowie/sky_model/extract.py`.  For each
+`spec2d` file and each order, take the pixels that are unmasked and
+away from the detected objects, and bin them in wavelength with the
+wavelength image.  Record two spectra: PypeIt's sky model, and the
+data themselves (science image minus the object model).  Confirm that
+the `spec2d` wavelengths are vacuum and carry no heliocentric
+correction.  Save one FITS file per exposure with the spectra of every
+order and the metadata (UT date and time, exposure time, airmass,
+pointing, setup).  Then make a figure of one order near 6700-6750 Ang
+for every exposure of the setup, with the Paranal spectrum
+(`paranal_sky.fits`, vacuum) convolved to the HIRES resolution and
+scaled for comparison.  Stop there so that I can judge the result.
+Use Opus 5.6.  Log your work in Logs.
+
+2. Stitch the HIRES orders.  Add `maui_wowie/sky_model/stitch.py`.
+Divide each order by the blaze from the flat-field model, convert to
+counts per second per Angstrom, trim the outer 10% of each order,
+resample onto one wavelength grid and average in the overlaps.  Mask
+wavelengths with no coverage (never NaN).  Keep 5000-7500 Ang.  Run it
+for every reduced HIRES exposure, old and new detector, and save one
+stitched spectrum per exposure.  Make a figure for one exposure showing
+the stitched spectrum over the full range.  Tell me where the blaze
+division fails (e.g., orders that were not flat-fielded).
+Use Opus 5.6.  Log your work in Logs.
+
+3. Build the HIRES sky model.  Add `maui_wowie/sky_model/combine.py`.
+For each setup, scale the stitched spectra by exposure time only and
+take the median over exposures; save the 16th and 84th percentiles and
+the number of exposures per pixel with it.  Measure the resolution of
+each setup from the arc-line widths and record it.  Save one FITS file
+per setup, with `FLUX` and `WAVELENGTH` extensions like the PypeIt
+archive files plus the extra arrays, and the Paranal spectrum convolved
+to that resolution.  Then test the model against the Maui Wowie signal:
+plot the model at 6705-6750 Ang with the four May 09 Q1645+5520
+exposures, and report whether any evenly spaced (about 1.33 Ang) set of
+lines survives in the model.
+Use Opus 5.6.  Log your work in Logs.
+
+4. Repeat prompts #1-#3 for ESI with the same code, extended as needed.
+One model per slit width and binning.  With so few exposures per setup,
+report for each setup how many exposures and nights went into the
+median, and flag any model built from fewer than three exposures.
+Use Opus 5.6.  Log your work in Logs.
+
+5. Extend the code to the multi-slit spectrographs and build the sky
+models for LRIS red (all three detectors).  There is no stitching:
+within an exposure, put the sky spectra of all slits on one wavelength
+grid and take the median, masking wavelengths that no slit covers.
+One model per setup (grating, central wavelength, dichroic, binning,
+slit width), at the native resolution, with the measured resolution
+recorded.  Compare the 600/7500 model with the archived
+`sky_LRISr_600_7500_5460_7950.fits` as a check.
+Use Opus 5.6.  Log your work in Logs.
+
+6. Build the sky models for DEIMOS, one per setup, with the code from
+prompt #5.  Handle the two detectors of each mosaic pair so that the
+blue and red halves of a slit become one spectrum.
+Use Opus 5.6.  Log your work in Logs.
+
+7. Summarize.  Write a table of every sky model (spectrograph, setup,
+wavelength range, resolution, number of exposures and nights, file
+name) and save it with the models.  Make one figure per spectrograph
+showing all of its models over 6650-6800 Ang with the convolved Paranal
+spectrum.  List the lines in the models that are absent from Paranal
+(candidates for Mauna Kea light pollution, e.g., Na and Hg lamps) and
+the limitations of each model.  Add a short README describing the
+files.
+Use Opus 5.6.  Log your work in Logs.
+
+### Figures
+
+#### PypeIt-Dev HIRES
+
+1. See my answer to question #4 in the Q&A/Reduce section below.
+Please create the figure as described in the answer.
+If you have an questions or concerns, put them in the `Q&A/Figures` section.
+Use Opus.  Log your work in Logs.
+
+## Q&A
+
+### Figures
+
+Questions from Claude (Figures/PypeIt-Dev HIRES prompt #1, 2026-12-27):
+
+1. **Do you accept these lines as the Maui Wowie signal?** They have the
+   same 1.33 A spacing as May 09 and fill the slit in the same way, but
+   they sit near 6703 A in 2014-2017 and at 6714-6743 A in 1997. The last
+   page of the figure shows May 09 for comparison.
+2. **How should the HIRES sky model cover the affected range?** Only one
+   night (2005-07-02, `HS1700+6416`) is free of the lines, because
+   `J1218+2951` turns out to have them too. Its continuum is 3 to 20 times
+   (or more) higher than in the other exposures, for a reason I have not
+   found, so it hides the faint airglow (e.g., 6706.0 and 6706.6 A). I
+   suggest: outside the lines, combine all exposures with the lines
+   masked; where nearly every exposure is masked, use `HS1700` and mark
+   those wavelengths as poorly constrained, with Paranal showing where
+   airglow is expected. Do you agree?
+3. **Should I search the rest of 5000-7500 A for the comb before building
+   the model?** The figure covers 6690-6745 A in order 53 only. I
+   recommend it.
+
+### Prep
+
+Comments and questions from Claude (prompt #1, 2026-12-26):
+
+**How I understand the goal.** For each spectrograph, a library of
+night-sky emission spectra from Mauna Kea, in the observatory frame and
+in vacuum wavelengths, uncalibrated (e-/s/pixel), taken from exposures
+that do not contain the Maui Wowie signal. A later search then compares
+a candidate feature against this library: if the library has a line at
+that wavelength and of that relative strength, it is ordinary sky.
+
+**How I propose to get there.**
+
+- *Source of the sky spectrum.* Reduce with PypeIt and take the global
+  sky model stored in each `spec2d` file (`SKYMODEL`), sampled along
+  each slit/order away from the object. This is better than the
+  `BOX_COUNTS_SKY` used in `plots/sky_order.py`, which is the sky inside
+  the object aperture only. One spectrum per exposure and per
+  slit/order, with wavelength, sky counts, exposure time and the header
+  metadata needed later (UT date and time, airmass, pointing, moon).
+- *Reductions.* Run the dev-suite reductions with `pypeit_test` in the
+  `pypeit14` environment, restricted with `-i` and `-s` to the setups
+  we choose. Sky extraction and file writing go in
+  `maui_wowie/sky_model/`.
+- *Order of work.* HIRES first, because that is where the signal is
+  known and where single lines are resolved. Then ESI, LRIS red and
+  DEIMOS.
+- *Products.* One FITS file per exposure (all orders/slits), plus one
+  combined template per setup. I suggest the same layout as the PypeIt
+  archive files (`FLUX` and `WAVELENGTH` extensions) for the combined
+  templates, so that PypeIt tools can read them.
+
+**What the dev suite offers** (science exposures of 250 s or more):
+
+| Spectrograph | Setups | Long exposures | Nights | Notes |
+|---|---|---|---|---|
+| `keck_hires` | 13 | 52 | 8 (2005-2017) | All mosaic-era; none from the original detector. 12 red cross-disperser setups, 1 UV |
+| `keck_esi` | 7 with long exposures | 42 | 6 (2021-2022) | Echellette mode covers the full optical range in every exposure |
+| `keck_lris_red` | 11 | 28 | 11 (2010-2019) | 13 of the 28 are one mask (`multi_400_8500_d560`) |
+| `keck_lris_red_orig` | 6 | 7 | 6 (2001-2009) | |
+| `keck_lris_red_mark4` | 4 | 10 | 4 (2021-2023) | |
+| `keck_deimos` | 21 | about 80 | about 20 (2010-2019) | 28 GB of raw data |
+
+I have not checked which HIRES setups cover 6700-6750 A; that needs the
+reductions (or the arcs).
+
+**Two things I noticed.**
+
+- *The Paranal archive spectrum has weak peaks close to the Maui Wowie
+  wavelengths.* In `paranal_sky.fits` there are local peaks at 6715.70,
+  6716.60, 6718.60, 6719.50 and 6733.85 A, at 1.3 to 1.9 times the local
+  continuum. The May 09 features were at 6715.3, 6716.6, 6719.4 and
+  6733.4-6733.8 A (vacuum). I do not know whether the Paranal file is in
+  air or vacuum; if it is in air, the match is a coincidence of numbers
+  (the shift is about 1.85 A here). Even if they do match, the May 09
+  lines were about 30 times the continuum in one exposure and absent in
+  the other three, which a steady sky line does not do. This needs to be
+  settled early, because it decides what "without the signal" means.
+- *The archived LRIS spectra will not help much.* Only
+  `sky_LRISr_600_7500_5460_7950.fits` (5403-7954 A, 1.25 A pixels)
+  covers the signal wavelengths. The two LRIS blue files and the Kast
+  file end below 5811 A.
+
+**Questions.**
+
+1. **How do we certify an exposure as signal-free?** This is the main
+   design question. Options: (a) you give me the properties of the
+   signal (all known wavelengths, when and where it appears) and I
+   reject exposures by rule; (b) build the template as a median over
+   many exposures from different nights, so that a transient signal is
+   rejected statistically; (c) use the Paranal spectrum as the
+   signal-free reference, since it is a different site. I would combine
+   (b) and (c). Which do you prefer?
+>A. Yes, combine (b) and (c).
+2. **What is the full wavelength extent of the signal?** I only know of
+   6715-6720 A and about 6733.5 A in HIRES order 53. If it is confined
+   to the red, I would skip LRIS blue entirely and restrict HIRES to the
+   setups that cover it. Is that right?
+>A. We will restrict ourselves to 5000-7500 Ang.  You should skip LRIS blue altogether
+3. **Is the dev suite a large enough sample?** For HIRES it is 8 nights,
+   none before 2005 and none with the original detector that took the
+   1997 data. Sky lines vary with time of night, season and solar cycle.
+   Should the model be dev suite only for now, or should I also pull
+   more nights from KOA (and add the three May 09 exposures that do not
+   show the signal)?
+>A. I think the 8 nights will be enough.  Be sure to record the wavelength
+of the sky spectrum.  Small differences between the old and new HIRES detector
+should not matter at the level of our analysis. 
+4. **Which DEIMOS setups?** Reducing all 21 setups is many hours and
+   tens of GB of output. I suggest starting with four or five that cover
+   6700 A at the highest resolution (the 1200G and 830G long-slit and
+   mask setups). OK, or do you want all of them?
+>A. Use 1200G and 830G and at least one 600ZD setup.
+5. **Where do reductions and products go?** `pypeit_test` writes to
+   `PypeIt-development-suite/REDUX_OUT` by default. The Data section of
+   this prompt names `.../MauiWowie/HIRES`, which reads as copied from
+   the HIRES prompt. I suggest reductions in
+   `/Users/xavier/Astronomy/data/MauiWowie/sky_model/REDUX_OUT` (via
+   `pypeit_test -o`) and sky spectra in
+   `/Users/xavier/Astronomy/data/MauiWowie/sky_model/<spectrograph>/`.
+   OK?
+>A. Have the `pypeit_test` outputs go into their usual `REDUX_OUT` folder.
+You will then grab the sky spectra from there.
+6. **One spectrum per exposure, a combined template, or both?** I
+   suggest both (see Products above). For the echelles, do you want the
+   orders kept separate or stitched into one spectrum?
+>A. Stitch the orders into one spectrum.  You may wish to ignore the data
+at the edges of the orders.
+7. **Low-resolution instruments.** At LRIS and DEIMOS resolution the
+   6715-6720 A group will be one blended feature sitting among OH lines.
+   Is the aim there a template to subtract or compare against at the
+   native resolution of each setup, or do you also want the HIRES sky
+   convolved down to predict what ordinary sky looks like in each
+   instrument?
+>A. We want a sky spectrum at the native resolution of each setup.  
+And will record one for each.  This is why we want the various DEIMOS setups.
+8. **Unknown files in the data folder.** `.../MauiWowie/HIRES` now holds
+   about 88,900 files named `ij01.*` to `ij97.*` and `iq02.*` to
+   `iq74.*` (about 148 kB each, not FITS), plus `KBCVEL/logs`, added
+   between Nov 20 and Dec 13. I did not open them. Are they part of this
+   project (they look like reduced HIRES spectra with log sheets), and
+   should the sky model use them?
+>A. They are part of this project.  They are HIRES spectra provided by Paul 
+Butler.  We will come to them after we have a sky model for each spectrograph.
+
+Comments and questions from Claude (prompt #2, 2026-12-26):
+
+**Two checks I made after reading your answers.**
+
+- *The Paranal spectrum is in vacuum.* Five bright airglow lines
+  ([O I] 5577, 6300, 6364, Na D2 and one OH line) sit within 0.015 A of
+  their vacuum wavelengths. So it is directly comparable with PypeIt
+  wavelengths and can serve as the off-site reference (option c).
+- *The Paranal coincidence I raised is not meaningful.* Paranal has
+  about 60 weak peaks between 6700 and 6755 A, roughly one per 0.9 A,
+  so any feature has a Paranal peak within a few tenths of an Angstrom
+  by chance. Of the 11 peaks in the last May 09 exposure, only one
+  (6716.57 A) is within 0.1 A of a Paranal peak.
+
+**Something new about the signal that affects the design.** In the
+May 09 order-53 sky, the peaks in each exposure are evenly spaced by
+about 1.33 A, and the pattern sits at a different wavelength in each
+exposure:
+
+| Exposure | Peaks above 6 sigma (A, vacuum, observatory frame) |
+|---|---|
+| 40564 | 6733.81, 6736.47, 6739.11, 6740.43, 6741.79, 6743.15 |
+| 43849 | 6734.22, 6736.92, 6740.02 |
+| 46585 | 6733.49 (8x continuum), 6736.10, 6737.15, 6738.47, 6739.84 |
+| 49499 | 6713.93, 6715.30, 6716.57 (37x), 6717.90, 6719.26, 6720.58 |
+
+Ordinary sky lines do not move from exposure to exposure. If this comb
+is the Maui Wowie signal, then (1) it is present at some level in all
+four exposures, not only the last, and (2) a median over exposures and
+nights (option b) will reject it well, because it rarely lands at the
+same wavelength twice. Caveats: this is from the in-aperture boxcar
+sky, the weaker peaks are only 1.5-3 times the continuum, and I have
+not looked at the 2D frames.
+
+**How I will apply your answers.**
+
+- *Extraction (all instruments).* From each `spec2d` in `REDUX_OUT`,
+  take the pixels of each slit/order that are unmasked and away from
+  detected objects, and bin them in wavelength using the wavelength
+  image. I will save both PypeIt's sky model and the binned data
+  themselves (science image minus object model), since the model is a
+  smooth fit and could soften or absorb a narrow feature.
+- *Wavelengths.* Vacuum, observatory frame (no heliocentric
+  correction), saved explicitly with every spectrum, along with the
+  measured resolution of the setup (from the arc-line widths).
+- *Range.* 5000-7500 A only. This drops LRIS blue, the HIRES UV setup,
+  and the far-red LRIS setups (1200/9000 and probably 600/10000); I
+  will confirm coverage from the reductions and not from the headers.
+- *Combining.* Per setup: scale by exposure time only, then take the
+  median over exposures, and save the 16th-84th percentile range with
+  it. Per-exposure spectra are kept as well.
+- *Paranal.* Convolved to each setup's resolution and saved alongside
+  as the reference. One caveat for later: Paranal will lack Mauna Kea
+  light pollution (Na and Hg street-lamp lines fall inside 5000-7500 A),
+  so "absent in Paranal" does not by itself mean "Maui Wowie".
+- *DEIMOS.* The setups in the `pypeit_test` list that match your answer
+  are `1200G_M_7750`, `1200G_M_5500`, `830G_L_8100`, `830G_LVM_8400`,
+  `830G_M_8100_26`, `830G_M_8500`, `830G_M_9000_dither`, `600ZD_M_6500`
+  and `600ZD_tilted`. I will run all nine.
+
+**Corrections to my first survey.**
+
+- The dev suite does have original-detector HIRES data:
+  `keck_hires_orig`, three setups of q0913p0715 (`red97`, `red`, `uv`).
+- `pypeit_test` only supports two of the ESI folders (`Ech_1x1` and
+  `Ech_2x1`): 13 long exposures on two consecutive nights (2022-10-24
+  and 25), several of them standard stars. The other ESI folders have
+  no PypeIt file in the dev suite.
+
+**Questions.**
+
+9. **Is the 1.33 A comb known to you?** That is, is the Maui Wowie
+   signal a set of evenly spaced lines that shifts in wavelength with
+   time? If so I will use it as the working description of what the sky
+   model must *not* contain.
+>A.  That is a crude description of the signal.  It is ok to use it for now
+10. **Stitching and the blaze.** Without flux calibration, each echelle
+    order carries its own blaze shape, so a stitched spectrum has a
+    sawtooth continuum and steps at the joins. I suggest dividing each
+    order by the blaze from the flat-field model, converting to counts
+    per second per Angstrom, trimming the outer 10% of each order, and
+    averaging in the overlaps. Wavelengths with no coverage between
+    orders are masked. OK, or do you prefer raw counts with the steps
+    left in?
+>A. Yes, this is fine
+11. **ESI sample.** Two consecutive nights is thin for the median
+    approach. Should I also reduce the other four ESI echellette folders
+    (`1arc_1x1`, `50arc_1x1`, `75arc_1x1`, `75arc_1x2`; four more nights
+    in 2021) by running `pypeit_setup` on them myself, or stay with what
+    `pypeit_test` supports?
+>A. Yes, let us try to reduce all of the `1x1` data
+12. **`keck_hires_orig` dev-suite data.** Include the two red setups of
+    q0913p0715 in the HIRES model? They are the same detector as the
+    1997 data.
+>A. Yes, include them.
+13. **Go-ahead for the reductions.** The next step I propose is HIRES
+    only: `pypeit_test reduce -i keck_hires` in `pypeit14` (output to
+    the usual `REDUX_OUT`), then the extraction code and one stitched
+    sky spectrum plotted against Paranal for you to judge, before the
+    other instruments. OK?
+>A. That might be the case, but we are going to write a set of prompts 
+and then execute them.  Do not proceed with any reductions yet.
+
+Comments from Claude (prompt #3, 2026-12-26):
+
+**A correction to my survey.** The "long exposure" counts in my
+prompt #1 table selected frames by exposure time alone, so they include
+long flats and other calibrations. For ESI the error is large: I
+checked the frame types and the real numbers are
+
+| ESI folder | Night | Object frames of 250 s or more | In `pypeit_test` |
+|---|---|---|---|
+| `1arc_1x1` | 2021-04-04 | 3 | no |
+| `50arc_1x1` | 2021-06-05 | 3 | no |
+| `75arc_1x1` | 2021-05-03 | 3 | no |
+| `Ech_1x1` | 2022-10-24 | 2 | yes |
+| `75arc_1x2` | 2021-06-05 | 1 | no |
+| `Ech_2x1` | 2022-10-25 | 0 | yes |
+
+So "all of the `1x1` data" is 11 long object frames on four nights,
+some of which may be standard stars, and each slit width has only two
+or three. A median of three exposures rejects a transient feature only
+weakly. I have not rechecked the counts for HIRES, LRIS and DEIMOS;
+treat those as upper limits. The first Reduce prompt redoes the
+inventory by frame type.
+
+**How I read two of your answers.**
+
+- *ESI, "all of the `1x1` data":* `1arc_1x1`, `50arc_1x1`, `75arc_1x1`
+  and `Ech_1x1`. I left out `50arc_clear` (it mixes three nights and a
+  multi-hole mask, and appears to share its science frames with
+  `Ech_1x1`), and the two binned folders.
+- *Sky-spectrum location:* you answered where the reductions go but not
+  where the sky spectra go. The prompts use
+  `/Users/xavier/Astronomy/data/MauiWowie/sky_model/<spectrograph>/`.
+
+**The prompts.** I have written them under Prompts/Reduce (5 prompts)
+and Prompts/Sky models (7 prompts). They follow our decisions; three
+choices in them are mine and easy to change:
+
+- The first Sky models prompt stops after one HIRES setup and a figure
+  against Paranal, so you can judge the extraction before it is applied
+  everywhere.
+- Each model is tested against the four May 09 Q1645+5520 exposures
+  (Sky models #3), using the 1.33 Ang comb as the working description
+  of the signal.
+- Threads: 4 for HIRES, ESI and LRIS, 2 for DEIMOS (the machine has 18
+  cores and 128 GB; 929 GB of disk is free).
+
+I have no further questions. Edit the prompts as you see fit.
+
+### Reduce
+
+Questions from Claude (Reduce prompt #1, 2026-12-26):
+
+1. **`pypeit_test` reduces only part of the data.** The dev-suite PypeIt
+   files comment out or omit many of the exposures. Of the long
+   (250 s or more) non-standard object frames in supported setups, it
+   would reduce 25 of 31 for red HIRES, 22 of 45 for LRIS red (one
+   exposure in nearly every setup) and 12 of 26 for the nine DEIMOS
+   setups. With one exposure there is no median. I suggest that for
+   setups with unused frames I run `run_pypeit` on a copy of the
+   dev-suite PypeIt file with those frames added, writing to a separate
+   folder so the standard dev-suite output is not disturbed. OK, or
+   `pypeit_test` only?
+>A.  Yes, it is ok to add those additional frames as you describe
+2. **Nearly every setup is a single night.** Only one agreed setup
+   (HIRES `J0100+2802_H204Hr_RED_C1_ECH_0.75`) has science frames from
+   two nights. A median within one setup therefore rejects a signal that
+   moves between exposures, but not one that is steady over a night. For
+   HIRES, should I also make a combined model over all setups (8 nights
+   for the mosaic detector), after smoothing to a common resolution? I
+   recommend this in addition to the per-setup models.
+>A. Yes, we will want a combined model over all 8 setups smoothed to a common resolution.
+3. **ESI `Ech_1x1` has only standard stars** (BD+28 4211, 200 s; Feige 34
+   and G191-B2B, 400 s each), and Reduce prompt #3 says to drop
+   standards. If I do, ESI has 8 science frames on 3 nights, from the
+   other three folders. Should I keep the `Ech_1x1` standards for their
+   sky? I suggest keeping them, flagged, because the sky can still be
+   measured away from the star.
+>A.  No, ignore the standards for the sky model.  They will be too short of exposures
+
+Question from Claude (Reduce prompt #2, 2026-12-27):
+
+4. **Most of the HIRES sample seems to contain the signal.** In 22 of the
+   27 mosaic-detector exposures that cover 6703 A there is a bright,
+   narrow, variable line at 6698-6705 A (usually 6703.4-6704.5 A), often
+   with fainter lines spaced by about 1.33 A, as on May 09. Paranal has
+   nothing bright there. Details are in Logs/Reduce, prompt #2. Because
+   the line returns at nearly the same wavelength on different nights, a
+   median will **not** remove it; what I wrote in the Prep #2 comments
+   (that it rarely lands at the same wavelength twice) is wrong. I
+   suggest: (a) measure this range only from exposures where it is not
+   seen (the four of `HS1700+6416`, 2005-07-02; perhaps `J1218+2951`),
+   with Paranal as a check; (b) mask the lines in the other exposures
+   before combining; (c) search every exposure for the comb over
+   5000-7500 A first, in case it is elsewhere too. Do you agree, and is
+   this the signal you know?
+>A. I am surprised it is that common.  Can you make a figure describing what
+you have found for these exposures?  It may need to be multiple pages.
+Put that script in `maui_wowie/plots/` and reuse any previous code in that folder
+that you can.  Call this new plot `pypeit_dev_hires_maui.pdf` and the script
+to generate it `pypeit_dev_hires_maui.py`.  Include the date in the figure.
+
+
+## Logs
+
+### Prep
+
+#### 2026-12-26 -- Prompt #1: read context, survey data (no reductions run)
+
+Read: `explore_hires.md` (prompts, Q&A and logs),
+`PypeIt/AGENTS.md`, the `sky_spec` README and the headers of the
+archived sky spectra, and the primary headers of every raw frame in the
+dev-suite folders for `keck_hires`, `keck_esi`, `keck_lris_red`,
+`keck_lris_red_orig`, `keck_lris_red_mark4` and `keck_deimos`. No code
+was added to the repository and no data were reduced or downloaded.
+
+Archived sky spectra in `pypeit/data/sky_spec`:
+
+| File | Coverage (A) | Pixel (A) | Note |
+|---|---|---|---|
+| `paranal_sky.fits` | 3000-10000 | 0.05 | Line FWHM about 0.2 A near 6866 A; flux unit dimensionless |
+| `sky_LRISr_600_7500_5460_7950.fits` | 5403-7954 | 1.25 | Only LRIS file covering 6700 A |
+| `sky_LRISb_400.fits` | 2067-5811 | 1.04 | |
+| `sky_LRISb_600.fits` | 3104-5551 | 1.24 | |
+| `sky_kastb_600.fits` | 3352-5543 | 1.85 | Lick, not Keck |
+| `sky_single_mg.dat` | -- | -- | Vacuum sky-line list for flexure |
+
+Dev-suite data: see the table in Q&A/Prep. Counts are frames with
+exposure time of 250 s or more, from the headers; they include a few
+long standard-star exposures. Sizes on disk: HIRES 3.2 GB, ESI 1.1 GB,
+LRIS red (three detectors) 2.1 GB, DEIMOS 28 GB.
+
+Other findings:
+
+- `./pypeit_test` fails in the default shell (`No module named numpy`);
+  it has to be run inside `pypeit14`. I have not run it there yet.
+- `PypeIt-development-suite/REDUX_OUT` holds no Keck HIRES, ESI, DEIMOS
+  or LRIS red reductions (only `mac_port`, `vlt_fors2` and
+  `vlt_fors2_mxu_dev`), so everything has to be reduced.
+- Paranal peaks near the Maui Wowie wavelengths, and the unknown files
+  in the HIRES data folder: see Q&A/Prep.
+- In `1997-05-29_Q1645+5520/` there are `spec1d`/`spec2d` files from the
+  May 09 reduction sitting at the top level, outside any
+  `keck_hires_orig_A` folder. They look misplaced; I left them alone.
+
+Not done: I did not check the wavelength frame (air or vacuum) of
+`paranal_sky.fits`, and I did not determine which HIRES setups cover
+6700-6750 A.
+
+#### 2026-12-26 -- Prompt #2: answers read, two checks (no reductions run)
+
+Read your answers to questions 1-8 and replied in Q&A/Prep (design
+decisions and questions 9-13). No code was added to the repository and
+nothing was reduced; the two checks below were throwaway scripts.
+
+- **Paranal wavelength frame: vacuum.** Flux-weighted centroids in
+  `paranal_sky.fits` against vacuum (air) wavelengths: [O I] 5578.897
+  vs 5578.887 (5577.338); [O I] 6302.043 vs 6302.046 (6300.304); [O I]
+  6365.533 vs 6365.536 (6363.776); Na D2 5891.583 vs 5891.583
+  (5889.951); OH 6865.866 vs 6865.851 (6863.955).
+- **May 09 order 53 against Paranal.** Peaks found in each exposure's
+  boxcar sky (`load_sky` from `plots/sky_order.py`, 6700-6755 A,
+  prominence above 6 times the MAD-based scatter) and matched to the
+  nearest of 59 Paranal peaks in the same range. Result: no systematic
+  match, and an evenly spaced pattern of about 1.33 A that changes
+  wavelength between exposures (table in Q&A/Prep). The 1.33 A value is
+  from the six peaks of exposure 49499 (spacings 1.37, 1.27, 1.33, 1.36,
+  1.32 A); the other exposures show spacings of 1.3-1.4 A or multiples
+  of it.
+- **`pypeit_test` setup lists** (`test_scripts/setups.py`): `keck_esi`
+  has `Ech_1x1` and `Ech_2x1` only; `keck_deimos` has 13 setups, nine of
+  them 1200G, 830G or 600ZD; `keck_hires` has 12 (11 red, 1 UV);
+  `keck_hires_orig` has 3. `RAW_DATA/keck_hires_orig` exists; I missed
+  it in the prompt #1 survey.
+
+Not done: `pypeit_test` has still not been run in `pypeit14`; setup
+wavelength coverage is still unconfirmed; the 2D frames of May 09 have
+not been inspected for the comb.
+
+#### 2026-12-26 -- Prompt #3: answers read, prompts written (no reductions run)
+
+Read your answers to questions 9-13. Wrote 5 prompts under
+Prompts/Reduce and 7 under Prompts/Sky models, and a closing comment in
+Q&A/Prep. No code was added to the repository and nothing was reduced.
+
+One check, with a throwaway script: the frame types of every file in
+the `keck_esi` dev-suite folders (`OBSTYPE`, `OBSMODE`, `BINNING`,
+`SLMSKNAM`). Result in the Q&A/Prep table. It showed that my prompt #1
+counts of "long exposures" were inflated by long calibration frames
+(ESI: I reported 42; the number of object frames of 250 s or more is 12
+across all folders, 11 in the four `1x1` folders). The counts for the
+other spectrographs used the same flawed selection and have not been
+rechecked.
+
+Machine: 18 cores, 128 GB of memory, 929 GB of free disk.
+
+### Reduce
+
+#### 2026-12-26 -- Prompt #1: inventory of the dev-suite data (nothing reduced)
+
+Code: `maui_wowie/sky_model/inventory.py` (new, with `__init__.py`). Run
+with `conda run -n pypeit14 python -m maui_wowie.sky_model.inventory`
+(13 s; options `--devsuite`, `--outdir`, `--spectrographs`,
+`--min_exptime`, `--nproc`).
+
+Output, in `/Users/xavier/Astronomy/data/MauiWowie/sky_model/`:
+
+- `devsuite_inventory.ecsv`: 226 object frames, one row each. Besides
+  the columns you asked for: PypeIt frame type, J2000 pointing,
+  disperser, central wavelength, dichroic, `archive_std`,
+  `in_pypeit_file` and `duplicate`.
+- `devsuite_inventory_summary.ecsv`: one row for each of the 73 setup
+  folders, including the UV and other setups we will not use.
+
+Method: frames are typed by PypeIt with the `pypeit_setup` rules; object
+frames are those typed `science` or `standard`. A frame counts as a
+standard if PypeIt typed it so, or if it points within 10 arcmin of a
+star in PypeIt's archive (this catches long standards that PypeIt types
+as `science`, e.g. Feige 34). `in_pypeit_file` says whether the
+dev-suite PypeIt file reduces the frame. Sub-folders such as `removed`
+are not read.
+
+Check: UT date, UT time and exposure time agree with the raw headers for
+all 226 frames.
+
+Totals for object frames of 250 s or more, not counting duplicates:
+
+| Spectrograph | Long | Standards | Science | Science nights | Science in supported setups |
+|---|---|---|---|---|---|
+| `keck_hires` | 52 | 16 | 36 | 9 | 33 |
+| `keck_hires_orig` | 5 | 1 | 4 | 3 | 4 |
+| `keck_esi` | 12 | 3 | 9 | 3 | 0 |
+| `keck_lris_red` | 28 | 0 | 28 | 11 | 28 |
+| `keck_lris_red_orig` | 7 | 0 | 7 | 6 | 7 |
+| `keck_lris_red_mark4` | 10 | 0 | 10 | 4 | 10 |
+| `keck_deimos` | 73 | 0 | 73 | 20 | 30 |
+
+Setups we plan to use. "Science" is long, non-standard, unique frames;
+"used" is how many of those the dev-suite PypeIt file reduces:
+
+| Setup | Long | Science | Nights (science) | Used |
+|---|---|---|---|---|
+| **HIRES** `HS1700+6416_H45aH` | 6 | 4 | 1 | 2 |
+| `J0100+2802_H204Hr` ECH -0.82 | 4 | 3 | 1 | 2 |
+| `J0100+2802_H204Hr` ECH 0.75 | 4 | 3 | 2 | 3 |
+| `J0100+2802_H237Hr` ECH -0.91 | 6 | 4 | 1 | 4 |
+| `J0100+2802_H237Hr` ECH 0.88 | 5 | 3 | 1 | 3 |
+| `J0100+2802_N255Hr` ECH 0.74 | 5 | 3 | 1 | 2 |
+| `J0306+1853_U074` ECH -0.86 | 4 | 2 | 1 | 2 |
+| `J0306+1853_U074` ECH 0.72 | 5 | 2 | 1 | 2 |
+| `J1218+2951_U116Hr` | 1 | 1 | 1 | 1 |
+| `J1723+2243_W241` ECH -0.15 | 4 | 4 | 1 | 2 |
+| `J1723+2243_W241` ECH 0.08 | 2 | 2 | 1 | 2 |
+| **HIRES orig** `q0913p0715_red97` | 3 | 2 | 1 | 2 |
+| `q0913p0715_red` | 1 | 1 | 1 | 1 |
+| **ESI** `1arc_1x1` | 3 | 3 | 1 | none (unsupported) |
+| `50arc_1x1` | 3 | 3 | 1 | none (unsupported) |
+| `75arc_1x1` | 3 | 2 | 1 | none (unsupported) |
+| `Ech_1x1` | 2 | 0 | 0 | 0 |
+| **LRIS red** `multi_400_8500_d560` | 13 | 13 | 1 | 1 |
+| `multi_600_5000_d560` | 4 | 4 | 1 | 1 |
+| `multi_1200_9000_d680` | 3 | 3 | 1 | 1 |
+| eight other `keck_lris_red` setups | 1 each | 1 each | 1 each | 1 each |
+| `keck_lris_red_orig` `long_400_8500_d560` | 2 | 2 | 1 | 1 |
+| five other `keck_lris_red_orig` setups | 1 each | 1 each | 1 each | 1 each |
+| `mark4` `long_400_8500_d560` | 3 | 3 | 1 | 1 |
+| `mark4` `long_600_10000_d680` | 2 | 2 | 1 | 2 |
+| `mark4` `multi_1200_9000_d680` | 4 | 4 | 1 | 1 |
+| `mark4` `multi_600_10000_slitmask` | 1 | 1 | 1 | 1 |
+| **DEIMOS** `1200G_M_7750` | 3 | 3 | 1 | 3 |
+| `1200G_M_5500` | 8 | 8 | 1 | 1 |
+| `830G_L_8100` | 5 | 5 | 1 | 1 |
+| `830G_LVM_8400` | 1 | 1 | 1 | 1 |
+| `830G_M_8100_26` | 2 | 2 | 1 | 1 |
+| `830G_M_8500` | 1 | 1 | 1 | 1 |
+| `830G_M_9000_dither` | 2 | 2 | 1 | 2 |
+| `600ZD_M_6500` | 2 | 2 | 1 | 1 |
+| `600ZD_tilted` | 2 | 2 | 1 | 1 |
+
+Four LRIS red setups have no long object frame, so there is little or
+nothing for a sky model: `keck_lris_red` `long_300_5000_d560`, and
+`keck_lris_red_orig` `long_1200_7500_d560`, `long_600_7500_d680` and
+`long_900_5500_d560`.
+
+Things to know:
+
+- **Corrections to earlier notes.** The HIRES and LRIS long-frame counts
+  in the Prep #1 table were right; DEIMOS is 73, not about 80. The
+  Prep #3 ESI table counted standards: `75arc_1x1` has 2 science frames
+  (the third is HZ 43) and `Ech_1x1` has none.
+- **One supported HIRES setup list differs from the folders:**
+  `J0100+2802_N255Hr` ECH -0.84 (3 science frames) is on disk but not in
+  `pypeit_test`, so it is not among the 11 red setups.
+- **Most DEIMOS PypeIt files reduce only one detector or mosaic pair**
+  (`detnum`), e.g. (3,7). `1200G_M_5500` uses detector 2 alone, so only
+  one half of its wavelength range. This is enough for a sky spectrum
+  but matters for Sky models prompt #6.
+- **Bright, extended or unusual targets.** The ESI `50arc_1x1` targets
+  are Wolf-Rayet stars (WR 98a, 104, 125), so the sky there needs care.
+- **Duplicates** (10 frames, flagged): ESI `50arc_clear` repeats
+  `Ech_1x1`; DEIMOS `QL` repeats other setups; `830G_L_8100` holds two
+  exposures twice under different names.
+- **Untyped frames** (6): three DEIMOS alignment images, one bias and
+  two short exposures (20 s and 120 s) with inconsistent headers. None
+  is a long object frame.
+- The central wavelength is missing (0 in the header) for part of
+  `mark4` `long_400_8500_d560`; it is masked in the table.
+
+Not done: wavelength coverage is not established here; the central
+wavelengths are only the header values.
+
+#### 2026-12-27 -- Prompt #2: HIRES reductions
+
+Followed your answers to Q&A/Reduce 1-3. (The combined 8-night HIRES
+model belongs to Sky models #3; that prompt does not mention it yet.
+Ignoring standards leaves `Ech_1x1` with nothing to use in Reduce #3.)
+
+Code: `maui_wowie/sky_model/run_devsuite.py` (new), run as
+
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_hires
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_hires_orig
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_hires --extra
+
+(`-s` setups, `-t` threads, `--report_only`). The first two call
+`pypeit_test reduce`. `--extra` runs `run_pypeit` on a copy of the
+dev-suite PypeIt file with the unused science frames added, and rejects
+frames whose configuration differs from that of the setup.
+`inventory.py`: the standard-star selection is now a function
+(`standard_frames`) shared by both scripts; its output is unchanged.
+
+PypeIt 3.0.2.dev49+g702cb79c1, on your current branch `ql_shane_kast`.
+PypeIt and the dev suite were not modified.
+
+Output:
+
+- `PypeIt-development-suite/REDUX_OUT/keck_hires` (24 GB) and
+  `REDUX_OUT/keck_hires_orig` (0.9 GB).
+- `/Users/xavier/Astronomy/data/MauiWowie/sky_model/REDUX_EXTRA/keck_hires`
+  (7.1 GB): the three setups with added frames. These hold **all** science
+  frames of the setup, so use them instead of the `REDUX_OUT` versions;
+  using both would count exposures twice.
+- `reduction_*.ecsv` and `pypeit_test_*` in
+  `/Users/xavier/Astronomy/data/MauiWowie/sky_model/`.
+
+**All 16 runs completed**, in 2 hours of wall time. Every science frame has
+a `spec2d` and a `spec1d` file, and no order is duplicated:
+
+| Setup | Science frames | Time (min) | Orders | Wavelengths (A) | Orders in 5000-7500 A |
+|---|---|---|---|---|---|
+| `HS1700+6416_H45aH` | 2 | 40 | 44-97 | 3645-8177 | 24 |
+| `J0100+2802_H204Hr` ECH -0.82 | 2 | 23 | 35-62 | 5671-10229 | 16 |
+| `J0100+2802_H204Hr` ECH 0.75 | 3 | 25 | 35-62 | 5729-10321 | 15 |
+| `J0100+2802_H237Hr` ECH -0.91 | 4 | 34 | 36-65 | 5418-9940 | 19 |
+| `J0100+2802_H237Hr` ECH 0.88 | 3 | 32 | 36-66 | 5407-10043 | 19 |
+| `J0100+2802_N255Hr` ECH 0.74 | 2 | 19 | 36-67 | 5302-9985 | 20 |
+| `J0306+1853_U074` ECH -0.86 | 2 | 22 | 36-68 | 5195-9903 | 22 |
+| `J0306+1853_U074` ECH 0.72 | 2 | 21 | 36-66 | 5381-10026 | 19 |
+| `J1218+2951_U116Hr` | 1 | 25 | 43-93, no 67 | 3799-8356 | 23 |
+| `J1723+2243_W241` ECH -0.15 | 2 | 13 | 39-75 | 4709-9216 | 24 |
+| `J1723+2243_W241` ECH 0.08 | 2 | 12 | 39-75 | 4716-9229 | 24 |
+| `q0913p0715_red97` (orig) | 2 | 7 | 59-98 | 3619-6074 | 13 |
+| `q0913p0715_red` (orig) | 1 | 6 | 61-103 | 3444-5885 | 11 |
+| extra: `HS1700+6416_H45aH` | 4 | 52 | 44-97 | 3645-8177 | 24 |
+| extra: `J0100+2802_N255Hr` ECH 0.74 | 3 | 24 | 36-67 | 5302-9985 | 20 |
+| extra: `J1723+2243_W241` ECH -0.15 | 4 | 19 | 39-75 | 4709-9216 | 24 |
+
+- **Every setup covers part of 5000-7500 A.** Only `HS1700`, `J1218` and
+  the two `J1723` setups cover all of it; the rest start at 5195-5729 A,
+  and the two original-detector setups stop at 6074 and 5885 A, short of
+  the signal region. The limits are those of the outermost orders; I have
+  not mapped gaps between orders.
+- Unique science frames available: 30 (mosaic, 8 nights) and 3 (original,
+  2 nights).
+- **One frame was not added:** HI.20151214.29200 (BR0353-3820) is in the
+  `J0100+2802_H204Hr` ECH -0.82 folder but was taken with another filter
+  and other angles (kv418, ECHANGL -0.73, XDANGL 0.92).
+- Wavelength solutions are good: median RMS 0.10-0.19 pixels per setup
+  for orders in 5000-7500 A, worst order 0.31.
+
+Orders with a sky problem:
+
+- `J1218+2951` order 67 (near 5300 A) was rejected (`BADSKYSUB`).
+- The local sky fit failed, and PypeIt fell back to the global sky, in
+  `J0100_H204Hr` ECH -0.82 order 50; `J0100_N255Hr` orders 36 and 43;
+  `J1723` ECH 0.08 order 58; and `J0306` ECH -0.86 **order 53** in all
+  three exposures. In the last case a gap between detectors crosses the
+  order, masking 40% of its pixels at 6705-6750 A. The data there are
+  usable, but the PypeIt sky model is visibly too high; use the data
+  spectrum.
+
+**The signal appears to be in most of these data.** While checking order
+53 I found bright narrow lines that are not in Paranal, and then searched
+all 30 mosaic exposures (median over the slit of the science image minus
+the object model, observatory frame, 6690-6715 A; the airglow lines at
+6706.0 and 6706.6 A excluded). Peak counts and ratio to the continuum:
+
+| Night | Setup | Peak wavelength (A), ratio to continuum |
+|---|---|---|
+| 2005-07-02 | `HS1700` | none, in 4 exposures |
+| 2014-10-15 | `J0100_N255Hr` | 6704.1 (10x), 6704.1 (9x), 6704.0 (7x) |
+| 2015-11-02 | `J0100_H237Hr` ECH -0.91 | 6698.7 (5x), 6703.5 (182x), 6701.9 (9x), 6703.1 (7x) |
+| 2015-11-02 | `J0100_H237Hr` ECH 0.88 | not covered below 6707.7, in 3 exposures |
+| 2015-12-14 | `J0100_H204Hr` ECH -0.82 | 6701.7 (18x), 6703.6 (306x) |
+| 2015-12-14, 15 | `J0100_H204Hr` ECH 0.75 | 6704.0 (3x), 6704.1 (5x), 6703.9 (4x) |
+| 2016-03-30 | `J1218` | 6696.5 (4x; 7 counts, not significant) |
+| 2017-06-14 | `J1723` ECH 0.08 | 6703.9 (10x), 6703.4 (134x) |
+| 2017-06-14 | `J1723` ECH -0.15 | 6703.5 (53x), 6703.5 (7x), 6703.4 (6x), 6703.5 (26x) |
+| 2017-10-27 | `J0306` ECH -0.86 | 6704.2 (85x), 6704.1 (21x) |
+| 2017-10-27 | `J0306` ECH 0.72 | 6704.3 (7x), 6704.5 (4x) |
+
+- So it is in 22 of the 27 exposures that cover 6703 A, on 6 of the 8
+  mosaic nights (not 2005-07-02, nor clearly 2016-03-30).
+- Several exposures show the comb. Best case, HI.20151102.33523: 6697.85,
+  6699.15, 6700.55, 6701.85, 6703.25, 6704.55 A, a mean spacing of
+  1.34 A.
+- It fills the slit and changes in strength by more than 10 times between
+  consecutive exposures on the same night, so it is not airglow.
+- My interpretation, not established: evenly spaced lines with one
+  dominant line, whose position shifts, are what a multimode laser diode
+  near 670 nm looks like. That would be a light source in the dome or
+  instrument, or a laser scattered into the beam.
+- This was a throwaway script on a narrow range. I have not searched the
+  rest of 5000-7500 A. See Q&A/Reduce question 4.
+
+### Figures
+
+#### 2026-12-27 -- PypeIt-Dev HIRES prompt #1: figure of the lines near 6703 A
+
+Code: `maui_wowie/plots/pypeit_dev_hires_maui.py` (new). Run with
+`conda run -n pypeit14 python -m maui_wowie.plots.pypeit_dev_hires_maui`
+(about 15 s). It reuses `load_sky` from `plots/sky_order.py`.
+
+Output: `/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_hires/pypeit_dev_hires_maui.pdf`
+(12 pages):
+
+- Page 1: summary, one row per exposure with its UT date and time: all
+  narrow lines at 6690-6745 A, likely airglow in gray.
+- Pages 2-11: every exposure, by UT night: the 2D sky (wavelength against
+  slit position) above the spectrum (log scale), with PypeIt's own sky
+  model, the Paranal atlas and ticks of a 1.33 A comb.
+- Page 12: the four 1997-05-09 exposures of Q1645+5520, for reference.
+
+Method: order 53, science image minus object model, observatory frame,
+vacuum, 0.1 A bins, mean of the slit pixels away from the object with the
+top and bottom 10% trimmed. A line must rise 5 times the noise per bin
+above the median. It is called airglow if it is within 0.15 A of a Paranal
+line and has at most 3 times its contrast. This test is approximate: the
+6733.85 A line of 1997-05-09 11:16 is gray but probably is the signal.
+
+Results:
+
+- **23 of the 27 exposures that cover 6703 A have the line, on 7 of 8
+  nights.** This replaces "22 of 27, 6 of 8" in Logs/Reduce prompt #2.
+  The addition is `J1218+2951` (2016-03-30), which I had called not
+  significant: it has lines at 6696.6 and 6703.3 A, each about 5.5 sigma
+  and present all along the slit.
+- **2005-07-02 (`HS1700`) is the only night without it**, to a limit of
+  about 0.003 e-/s/pixel. The faintest main line on another night is 0.0034,
+  so a line like the weakest ones would only just have been seen.
+- **The spacing is that of May 09.** Mean spacing of neighboring lines,
+  where three or more spacings of 1.15-1.5 A were found: 1.33 and 1.34 A
+  on May 09, 1.30-1.35 A in 2015 and 2017.
+- The comb is not perfectly regular: the lines on the blue side of the
+  main line follow 1.33 A, but the gap to the main line does not, and in
+  the two exposures with the clearest lines on the red side
+  (HI.20151102.28606, HI.20170614.34391) those are spaced by about 1.8 A.
+- The brightest lines have a sharp red edge and a tail to the blue.
+- PypeIt's sky model, fitted separately, shows the same lines. They run
+  the full length of the slit, as airglow does.
+- On 1997-05-09 there is no line at 6695-6705 A; the lines are at
+  6714-6743 A.
+
+Caveats:
+
+- The wavelengths of `J0306+1853` ECH -0.86 are about 0.25 A too small in
+  order 53: the airglow line at 6706.55 A is measured at 6706.27. The
+  other `J0306` setup is correct to 0.1 A. They have not been corrected in
+  the figure. This setup needs a shift before it is used in the sky model.
+- Those two exposures have no object model in this order, so the spectrum
+  uses the faintest half of the slit; the object is visible in the 2D
+  panels.
+- Three exposures (2015-11-02, ECH 0.88) do not cover below 6707.7 A.
+- The two original-detector setups of q0913p0715 are not shown; they stop
+  short of these wavelengths. Standard stars are not used.
+- The weakest dots on page 1 (contrast below about 0.5) are not all real.
+  The one of `HS1700` at 6726.5 A is a 10% bump in a bright continuum.
