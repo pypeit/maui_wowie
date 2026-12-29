@@ -104,81 +104,158 @@ files), and which setups have no coverage in 5000-7500 Ang.  Do not
 change PypeIt or the dev suite to get past a failure; report it instead.
 Use Opus 5.6.  Log your work in Logs.
 
-3. Reduce the ESI data.  Use `run_devsuite.py` for `Ech_1x1`.  The
-folders `1arc_1x1`, `50arc_1x1` and `75arc_1x1` are not supported by
-`pypeit_test`: for these, write `maui_wowie/sky_model/run_esi.py` to run
-`pypeit_setup` and `run_pypeit`, with the output in
-`REDUX_OUT/keck_esi/<setup>` to match the dev-suite layout.  Drop
-standard stars as we did for HIRES.  Report as in prompt #2.
+3. Reduce the ESI data: `1arc_1x1`, `50arc_1x1` and `75arc_1x1` (8 science
+frames on 3 nights).  Skip `Ech_1x1`, which has only standard stars.
+These folders are not supported by `pypeit_test`, so write
+`maui_wowie/sky_model/run_esi.py` to run `pypeit_setup` and `run_pypeit`,
+with the output in `REDUX_OUT/keck_esi/<setup>` to match the dev-suite
+layout.  Leave out the standard stars.  Report as in prompt #2.  The
+`50arc_1x1` targets are Wolf-Rayet stars; check that the sky is not
+contaminated by the star.
 Use Opus 5.6.  Log your work in Logs.
 
 4. Reduce the LRIS red data for all three detectors (`keck_lris_red`,
 `keck_lris_red_orig`, `keck_lris_red_mark4`) with `run_devsuite.py`.
 Use the inventory and the grating and central wavelength to skip setups
-that cannot reach below 7500 Ang, and say which ones you skipped.
-Report as in prompt #2, with the wavelength range of each slit.
+that cannot reach below 7500 Ang, and say which ones you skipped.  Also
+skip the setups without a science frame.  Then run `--extra` for the
+setups with unused science frames (`multi_400_8500_d560`,
+`multi_600_5000_d560`, and `long_400_8500_d560` of the original and mark4
+detectors).  `--extra` has only been used for HIRES so far: check that
+it copies the PypeIt file and matches the configurations correctly before
+you run it.  Report as in prompt #2, with the wavelength range of each
+slit.
 Use Opus 5.6.  Log your work in Logs.
 
 5. Reduce the DEIMOS data with `run_devsuite.py`: `1200G_M_7750`,
 `1200G_M_5500`, `830G_L_8100`, `830G_LVM_8400`, `830G_M_8100_26`,
 `830G_M_8500`, `830G_M_9000_dither`, `600ZD_M_6500` and `600ZD_tilted`.
+Then run `--extra` for those with unused science frames (`1200G_M_5500`,
+`830G_L_8100`, `830G_M_8100_26`, `600ZD_M_6500` and `600ZD_tilted`).
 Check the free disk space first and report the size of the output.
-Use 2 threads unless memory allows more.  Report as in prompt #2.
+Use 2 threads unless memory allows more.  Report as in prompt #2, and
+list which detectors were reduced: most of the dev-suite PypeIt files
+reduce only one detector or mosaic pair.
 Use Opus 5.6.  Log your work in Logs.
 
 ### Sky models
 
-The analysis, as agreed in Q&A/Prep.  Sky spectra are in vacuum
-wavelengths in the observatory frame (no heliocentric correction), in
-counts per second, not flux calibrated.  Products go in
+The analysis, as agreed in Q&A/Prep, Q&A/Reduce and Q&A/Figures.  Sky
+spectra are in vacuum wavelengths in the observatory frame (no
+heliocentric correction), in counts per second, not flux calibrated.
+Products go in
 `/Users/xavier/Astronomy/data/MauiWowie/sky_model/<spectrograph>/`.
 Code goes in `maui_wowie/sky_model/`, plotting scripts in
 `maui_wowie/plots/`.  If you have questions, put them in a
 `Q&A/Sky models` section.  Log your work in `Logs/Sky models`.
 
-1. Write the extraction code and test it on one HIRES setup that covers
-6700-6750 Ang.  Create `maui_wowie/sky_model/extract.py`.  For each
-`spec2d` file and each order, take the pixels that are unmasked and
-away from the detected objects, and bin them in wavelength with the
-wavelength image.  Record two spectra: PypeIt's sky model, and the
-data themselves (science image minus the object model).  Confirm that
-the `spec2d` wavelengths are vacuum and carry no heliocentric
-correction.  Save one FITS file per exposure with the spectra of every
-order and the metadata (UT date and time, exposure time, airmass,
-pointing, setup).  Then make a figure of one order near 6700-6750 Ang
-for every exposure of the setup, with the Paranal spectrum
+What we know about the Maui Wowie signal, which applies to every prompt
+below:
+
+- It is in 23 of the 27 dev-suite HIRES exposures that cover 6703 Ang, on
+  7 of 8 nights, at about 6695-6713 Ang.  On 1997-05-09 it is at 6714-6743
+  Ang.  Only `HS1700+6416` (2005-07-02) is free of it.  The comb was not
+  found elsewhere in 5000-7500 Ang.  See
+  `plots/pypeit_dev_hires_maui.py`, `sky_model/search_comb.py` and its
+  table `keck_hires/comb_search.ecsv`.
+- A median over exposures does **not** remove it.  It must be masked in
+  each exposure before combining.
+- Where too few exposures are left after masking, the HIRES model comes
+  from `HS1700` and is flagged as poorly constrained, because the bright
+  continuum of `HS1700` hides faint airglow.
+- Lines that Paranal lacks but that are not the signal stay in the
+  models, flagged: Ne I 7034.35 Ang (varies between exposures) and
+  Hg I 5462.27 Ang.
+
+When a setup is in both `REDUX_EXTRA` and `REDUX_OUT`, use `REDUX_EXTRA`
+only; it holds all of the exposures.
+
+1. Write the extraction code and test it on two HIRES setups:
+`HS1700+6416` (no signal) and `J0100+2802_H237Hr` ECH -0.91 (strong
+signal).  Create `maui_wowie/sky_model/extract.py`.  Move the functions
+that are needed from `plots/pypeit_dev_hires_maui.py` and
+`sky_model/search_comb.py` (`find_exposures`, `rectify`, `wave_offset`,
+...) into it, have those two scripts import them from there, and check
+that their output does not change.  For each `spec2d` file and each
+order, take the pixels that are unmasked and away from the detected
+objects, and bin them in wavelength.  Record two spectra: PypeIt's sky
+model, and the data themselves (science image minus the object model).
+In addition:
+    - The `spec2d` wavelengths carry the heliocentric correction; divide
+      by `VEL_CORR`.
+    - Measure the wavelength offset of each order from the airglow lines
+      of Paranal, record it, and correct for it when it is significant
+      (`J0306+1853` ECH -0.86 is off by -0.25 to -0.3 Ang in nearly every
+      order).
+    - Mask the wavelengths where less than 30% of the slit has good data;
+      unmasked bad pixels next to the detector gaps give huge false
+      lines.
+    - Handle orders without an object model (`J0306` ECH -0.86, order
+      53), and use the data where the PypeIt sky fit failed (see
+      Logs/Reduce, prompt #2).
+Save one FITS file per exposure with the spectra of every order, a noise
+estimate, a mask, and the metadata (UT date and time, exposure time,
+airmass, pointing, setup).  Then make a figure of order 53 at 6690-6750
+Ang for every exposure of the two setups, with the Paranal spectrum
 (`paranal_sky.fits`, vacuum) convolved to the HIRES resolution and
 scaled for comparison.  Stop there so that I can judge the result.
 Use Opus 5.6.  Log your work in Logs.
 
-2. Stitch the HIRES orders.  Add `maui_wowie/sky_model/stitch.py`.
-Divide each order by the blaze from the flat-field model, convert to
-counts per second per Angstrom, trim the outer 10% of each order,
-resample onto one wavelength grid and average in the overlaps.  Mask
-wavelengths with no coverage (never NaN).  Keep 5000-7500 Ang.  Run it
-for every reduced HIRES exposure, old and new detector, and save one
-stitched spectrum per exposure.  Make a figure for one exposure showing
-the stitched spectrum over the full range.  Tell me where the blaze
-division fails (e.g., orders that were not flat-fielded).
+2. Mask the signal and stitch the HIRES orders.  First add
+`maui_wowie/sky_model/signal_mask.py`.  In each exposure, mask every line
+at 6690-6745 Ang that is not airglow, out to where it meets the
+continuum (at least 0.4 Ang on each side; the brightest lines have a blue
+tail longer than 1 Ang).  Do not mask the airglow lines at 6706.0 and
+6706.6 Ang unless a signal line overlaps them.  Keep this mask separate
+from the bad-pixel mask, so that the signal can be recovered, and make a
+figure of the masks for me to check.  Then add
+`maui_wowie/sky_model/stitch.py`.  Divide each order by the blaze from
+the flat-field model, convert to counts per second per Angstrom, trim the
+outer 10% of each order, resample onto one wavelength grid and average in
+the overlaps.  Carry both masks through.  Mask wavelengths with no
+coverage (never NaN).  Keep 5000-7500 Ang.  Run it for every reduced HIRES
+science exposure, old and new detector, and save one stitched spectrum
+per exposure.  Make a figure for one exposure showing the stitched
+spectrum over the full range.  Tell me where the blaze division fails
+(e.g., orders that were not flat-fielded), and which exposures lose the
+range of the signal to the 10% trim.
 Use Opus 5.6.  Log your work in Logs.
 
-3. Build the HIRES sky model.  Add `maui_wowie/sky_model/combine.py`.
-For each setup, scale the stitched spectra by exposure time only and
-take the median over exposures; save the 16th and 84th percentiles and
-the number of exposures per pixel with it.  Measure the resolution of
-each setup from the arc-line widths and record it.  Save one FITS file
-per setup, with `FLUX` and `WAVELENGTH` extensions like the PypeIt
-archive files plus the extra arrays, and the Paranal spectrum convolved
-to that resolution.  Then test the model against the Maui Wowie signal:
-plot the model at 6705-6750 Ang with the four May 09 Q1645+5520
-exposures, and report whether any evenly spaced (about 1.33 Ang) set of
-lines survives in the model.
+3. Build the HIRES sky models.  Add `maui_wowie/sky_model/combine.py`.
+Make two kinds of model:
+    - One per setup, at its native resolution.  Scale the stitched
+      spectra by exposure time only and take the median over the
+      exposures that are not masked.
+    - One combined model from all of the mosaic exposures (8 nights),
+      after smoothing them to a common resolution.  Report whether the
+      three original-detector exposures (which stop near 6000 Ang) can be
+      added.  The continuum differs between exposures, so match the
+      continua before combining, and do not let the setups with the most
+      exposures dominate.
+Save the 16th and 84th percentiles and the number of exposures and nights
+per pixel.  Where fewer than three exposures are unmasked because of the
+signal, fill in the lines above the continuum of `HS1700`, at the
+resolution of the model and on the continuum of the model, and flag those
+pixels as poorly constrained.  Save the flags in the file.  Measure the
+resolution of each setup from the arc-line widths and record it.  Save
+one FITS file per model, with `FLUX` and `WAVELENGTH` extensions like the
+PypeIt archive files plus the extra arrays, and the Paranal spectrum
+convolved to that resolution.  Then test the models against the Maui
+Wowie signal: plot them at 6690-6750 Ang with Paranal, the four May 09
+Q1645+5520 exposures and one dev-suite exposure with a strong signal, and
+run the line and comb search of `search_comb.py` on each model.  Report
+any line at 6690-6745 Ang that is not in Paranal.
 Use Opus 5.6.  Log your work in Logs.
 
 4. Repeat prompts #1-#3 for ESI with the same code, extended as needed.
-One model per slit width and binning.  With so few exposures per setup,
-report for each setup how many exposures and nights went into the
-median, and flag any model built from fewer than three exposures.
+One model per slit width; there are only 2 or 3 exposures of one night
+for each, so a median rejects little.  First look for the signal in each
+exposure: ESI does not resolve the 1.33 Ang comb, so compare 6690-6745
+Ang with the combined HIRES model convolved to the ESI resolution, and
+report any excess.  Mask the excess in the exposures that show it.  Where
+nothing is left, fill in from the convolved HIRES model and flag the
+pixels.  Report for each setup how many exposures and nights went into
+the model, and flag any model built from fewer than three exposures.
 Use Opus 5.6.  Log your work in Logs.
 
 5. Extend the code to the multi-slit spectrographs and build the sky
@@ -187,23 +264,31 @@ within an exposure, put the sky spectra of all slits on one wavelength
 grid and take the median, masking wavelengths that no slit covers.
 One model per setup (grating, central wavelength, dichroic, binning,
 slit width), at the native resolution, with the measured resolution
-recorded.  Compare the 600/7500 model with the archived
-`sky_LRISr_600_7500_5460_7950.fits` as a check.
+recorded.  Look for the signal, mask it and fill in as in prompt #4; it is
+one blended feature here.  If it fills every slit, the median over slits
+will not remove it.  Most setups have a single exposure, so list those.
+Compare the `long_600_7500_d560` model with the archived
+`sky_LRISr_600_7500_5460_7950.fits` as a check, and look for the signal
+in that archived spectrum too.
 Use Opus 5.6.  Log your work in Logs.
 
 6. Build the sky models for DEIMOS, one per setup, with the code from
-prompt #5.  Handle the two detectors of each mosaic pair so that the
-blue and red halves of a slit become one spectrum.
+prompt #5, including the search for the signal.  Where both detectors of
+a mosaic pair were reduced, make the blue and red halves of a slit one
+spectrum; `1200G_M_5500` has only one half.
 Use Opus 5.6.  Log your work in Logs.
 
 7. Summarize.  Write a table of every sky model (spectrograph, setup,
-wavelength range, resolution, number of exposures and nights, file
-name) and save it with the models.  Make one figure per spectrograph
-showing all of its models over 6650-6800 Ang with the convolved Paranal
-spectrum.  List the lines in the models that are absent from Paranal
-(candidates for Mauna Kea light pollution, e.g., Na and Hg lamps) and
-the limitations of each model.  Add a short README describing the
-files.
+wavelength range, resolution, number of exposures and nights, whether the
+signal was found and masked, the wavelengths filled in from another
+source, file name) and save it with the models.  Make one figure per
+spectrograph showing all of its models over 6650-6800 Ang with the
+convolved Paranal spectrum, with the poorly constrained pixels marked.
+List the lines in the models that are absent from Paranal (candidates for
+Mauna Kea light pollution, e.g., Ne, Na and Hg lamps) and the limitations
+of each model.  Also tabulate the exposures of all spectrographs that show
+the Maui Wowie signal, with UT date and time.  Add a short README
+describing the files.
 Use Opus 5.6.  Log your work in Logs.
 
 ### Figures
@@ -225,6 +310,7 @@ Questions from Claude (Figures/PypeIt-Dev HIRES prompt #1, 2026-12-27):
    same 1.33 A spacing as May 09 and fill the slit in the same way, but
    they sit near 6703 A in 2014-2017 and at 6714-6743 A in 1997. The last
    page of the figure shows May 09 for comparison.
+>A. Yes, we believe most if not all of those are the Maui Wowie signal.
 2. **How should the HIRES sky model cover the affected range?** Only one
    night (2005-07-02, `HS1700+6416`) is free of the lines, because
    `J1218+2951` turns out to have them too. Its continuum is 3 to 20 times
@@ -234,9 +320,11 @@ Questions from Claude (Figures/PypeIt-Dev HIRES prompt #1, 2026-12-27):
    masked; where nearly every exposure is masked, use `HS1700` and mark
    those wavelengths as poorly constrained, with Paranal showing where
    airglow is expected. Do you agree?
+>A. Yes, this is a good approach.  Adopt it
 3. **Should I search the rest of 5000-7500 A for the comb before building
    the model?** The figure covers 6690-6745 A in order 53 only. I
    recommend it.
+>A. Sure, do so.
 
 ### Prep
 
@@ -951,3 +1039,62 @@ Caveats:
   short of these wavelengths. Standard stars are not used.
 - The weakest dots on page 1 (contrast below about 0.5) are not all real.
   The one of `HS1700` at 6726.5 A is a 10% bump in a bright continuum.
+
+### Sky models
+
+#### 2026-12-28 -- Search for the comb over 5000-7500 A (Q&A/Figures question 3), and prompts updated
+
+Read your answers in Q&A/Figures. Adopted the masking approach of
+question 2, ran the search of question 3, and updated the prompts that
+have not been executed.
+
+**Search.** Code: `maui_wowie/sky_model/search_comb.py` (new). Run with
+`conda run -n pypeit14 python -m maui_wowie.sky_model.search_comb` (about
+half a minute). Output:
+`/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_hires/comb_search.ecsv`,
+7532 lines found in 37 exposures (30 mosaic, 3 original detector, and the
+four of 1997-05-09), with flags for airglow and comb. It searches every
+order for lines above 5 sigma, matches them to Paranal, and looks for runs
+of three or more other lines spaced by 1.33 +/- 0.10 A.
+
+- **The comb is only in order 53**, at 6696-6705 A in the dev-suite data and
+  6714-6741 A on 1997-05-09. The `comb` flag needs three teeth in a row, so
+  it is set in 8 of the dev-suite exposures; the other exposures with the
+  signal show fewer teeth.
+- **No other line behaves like the signal.** Two others are absent or weak
+  in Paranal and real:
+    - 7034.35 A, in 8 exposures on 3 nights (2014-10-15, 2015-11-02,
+      2017-06-14). It fills the slit, varies by more than 10 times in
+      contrast, and matches Ne I (7034.35 A in vacuum), so it is probably
+      a neon lamp.
+    - 5462.27 A, in 8 exposures on the same 3 nights: matches Hg I, at
+      about half the continuum; Paranal has a weaker line there.
+- What remains is single-exposure spikes and bad data. The two spikes I
+  looked at in 2D (7077.55 A on 2015-11-02; 7186.45 A on 2016-03-30) cover
+  only part of the slit.
+- **The wavelengths of `J0306+1853` ECH -0.86 are too small by 0.2 to 0.3 A
+  in nearly every order**, in both exposures, not just in order 53 as I
+  reported before. The other setups agree with Paranal to 0.1 A.
+- Limits: gaps between orders and detectors are not searched, and a faint
+  comb among bright airglow lines, or one with another spacing, could be
+  missed. The wavelengths covered are in the table's metadata.
+
+**Prompts updated** (executed prompts were not changed):
+
+- Reduce #3: `Ech_1x1` dropped (standards only).
+- Reduce #4, #5: add the unused science frames with `--extra`; skip setups
+  without science frames.
+- Sky models, introduction: what we know about the signal, and which
+  reductions to use.
+- Sky models #1: tests one setup with and one without the signal; corrects
+  the statement about the heliocentric correction; adds the wavelength
+  offset and the slit-coverage cut.
+- Sky models #2: new step that masks the signal in each exposure.
+- Sky models #3: adds the combined 8-night model and the fill from `HS1700`.
+- Sky models #4-#7: look for the signal in each instrument, mask it, and
+  report where it was found.
+
+Choices of mine to check: at least 0.4 A masked on each side of a line;
+"fewer than three unmasked exposures" as the limit for using `HS1700`; and
+filling the ESI, LRIS and DEIMOS models from the HIRES model where the
+signal cannot be avoided.
