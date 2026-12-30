@@ -228,6 +228,11 @@ range of the signal to the 10% trim.
 Use Opus 5.6.  Log your work in Logs.
 
 3. Build the HIRES sky models.  Add `maui_wowie/sky_model/combine.py`.
+Start from the files in `keck_hires/stitched/` (see Logs/Sky models, prompt
+#2).  Leave out the bins with `SIGNAL` set, and use `MASK` = 2 (outer 10% of
+an order) only where no exposure has `MASK` = 0.  The bins are 0.03 to 0.05
+Ang wide, depending on the setup, so put the exposures on one grid first.
+Do not use the four exposures of 1997-05-09 in the models.
 Make two kinds of model:
     - One per setup, at its native resolution.  Scale the stitched
       spectra by exposure time only and take the median over the
@@ -343,6 +348,15 @@ Question from Claude (Sky models prompt #1, 2026-12-28):
    exposures can cover that wavelength.
 >A. Yes, the extraction looks good.  Yes, mask the 6726.5 A line of `HS1700+6416` as signal,
 although I doubt it is the Maui Wowie signal.
+
+Question from Claude (Sky models prompt #2, 2026-12-30):
+
+2. **Should the background between the orders be subtracted?** Prompt #2 did
+   not ask for it, but without it adjacent orders disagree by up to a factor
+   of 5 or more. I subtract it, and keep it in the `BKG` column so that it can
+   be added back. It changes the continuum only, not the lines. It explains
+   the bright continuum of `HS1700`: 97% of that is background. I recommend
+   keeping the subtraction. See Logs/Sky models, prompt #2.
 
 ### Prep
 
@@ -1198,3 +1212,117 @@ Limits:
 I also corrected the statements about `HS1700` and Paranal in the
 introduction of Prompts/Sky models. Stopped here so that you can judge the
 result; the other setups have not been extracted into the data folder.
+
+#### 2026-12-30 -- Prompt #2: mask of the signal, stitched HIRES orders
+
+Read your answer in Q&A/Sky models: the 6726.5 A line of `HS1700` is masked,
+and marked `doubtful` in the table of lines.
+
+**Extraction of all exposures.** `extract.py` now runs on every setup: 37
+exposures (30 mosaic, 3 original detector, 4 of 1997-05-09), in half a minute.
+The airglow lines are within about 0.02 A of Paranal, also for the original
+detector.
+
+**Mask.** Code: `maui_wowie/sky_model/signal_mask.py` and
+`maui_wowie/plots/signal_mask_hires.py` (new). In
+`/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_hires/`:
+
+- `exposures/sky_<KOAID>.fits`: new column `SIGNAL`, separate from `MASK`.
+- `signal_lines.ecsv`: the 218 lines masked, with UT date and time.
+- `signal_mask.pdf`: one panel for each of the 34 exposures with data at
+  6690-6745 A, **for you to check**.
+
+A line is masked if it is above 5 sigma (3.5 sigma within 6 A of a strong
+line), out to where it meets the continuum and at least 0.4 A on each side.
+After masking, the average of all mosaic exposures has only known airglow
+left (6700.9, 6701.1, 6705.9, 6706.5, 6741.5 and 6741.9 A) above 0.4e-3
+e-/s/pixel. The three `J0100_H237Hr` ECH 0.88 exposures have no line, but they
+have no data at 6693-6708 A. Some faint, broad lines are uncertain, e.g.,
+6726.8 A in HI.20151214.23651.
+
+**Stitching.** Code: `maui_wowie/sky_model/stitch.py` and
+`maui_wowie/plots/stitch_hires.py` (new). Output: `stitched/sky_<KOAID>.fits`
+(37 files; the columns are described in the module) and
+`stitched_HI.20170614.34391.pdf`. Run with
+`conda run -n pypeit14 python -m maui_wowie.sky_model.stitch` (15 seconds).
+Differences from the prompt:
+
+- **The blaze comes from the raw flat, not from PypeIt's model of it.** The
+  model is missing in four setups and has spikes at the detector gaps. I fit a
+  smooth curve to the raw flat of each order (scatter 0.3 to 1.6%). The quasars
+  of `HS1700` and `J1218` agree between adjacent orders to about 5% with it.
+- **I subtract the background between the orders first.** It does not follow
+  the blaze, so dividing by the blaze made adjacent orders disagree. It is
+  0.1-1e-3 e-/s/pixel in most mosaic exposures, 1.5-3e-3 with the original
+  detector, and 20e-3 in `HS1700`, where it is 97% of the continuum. That
+  explains the bright continuum of `HS1700` (its origin in the detector or the
+  instrument is still unknown). `BKG` holds what was subtracted.
+- **The outer 10% is kept but flagged** (`MASK` = 2) where no other order covers
+  the wavelength.
+- Single empty bins, where the bins are narrower than the pixels, are filled
+  from their neighbors and flagged (`INTERP`): 3% of the bins of `J1723`, 1% or
+  less elsewhere.
+- The bins are 0.03 A wide (0.04 A for the original detector, 0.05 A for
+  `J1723`).
+
+**Where the blaze division is a problem.**
+
+- No pixel flats, so not flat-fielded by PypeIt: `J0100_H204Hr` ECH -0.82,
+  `J0306` ECH 0.72, `J1218` and `J1723` ECH -0.15. Their blaze could still be
+  measured from the slit-illumination flats, but pixel-to-pixel variations
+  remain.
+- 1997-05-09: PypeIt did not flat-field orders 52 and 53 (53 holds the
+  signal). The blaze itself is fine there.
+- The flat drops to nothing at the blue edge of the detector: parts of
+  `J0100_H237Hr` ECH -0.91 order 65 and ECH 0.88 order 66, `J0100_N255Hr`
+  order 67, `J0306` ECH -0.86 order 68. The bins with a blaze below 5% of the
+  peak are masked. The last few Angstroms at the red end of most orders are lost
+  for the same reason.
+- `J1218`: orders 64-67 are missing (see prompt #1).
+
+**How well the orders match.** Ratio of adjacent orders in their overlap
+(`JOIN` in the files), blueward of about 6200 A, where they overlap:
+
+| Setup | Median ratio | Range |
+|---|---|---|
+| `J1723` (6 exposures) | 0.95-1.03 | 0.90-1.08 |
+| `J0306` ECH -0.86 | 0.88, 1.16 | 0.54-1.33 |
+| `J0100_N255Hr` | 0.70-0.78 | 0.61-0.84 |
+| `J0100_H237Hr` ECH -0.91 | 0.56-0.90 | 0.29-0.98 |
+| `J0100_H237Hr` ECH 0.88 | 0.24-0.60 | 0.17-0.71 |
+| `J0100_H204Hr` | 0.56-0.71 | 0.27-0.82 |
+| `J0306` ECH 0.72 | 0.51-0.53 | 0.41-0.65 |
+| `J1218` | 0.30 | 0.19-0.39 |
+| `HS1700` | 0.25-0.79 | 0.00-5.60 |
+
+- Only `J1723` has a reliable continuum. In the others the sky at the ends of
+  the orders is so faint that small errors of the background matter, so the
+  continuum can have waves of the length of an order. **The lines are not affected.**
+- In `HS1700` the continuum left after the subtraction is not usable.
+- For `J0100_N255Hr` and `J0306`, the gaps between the orders blueward of about
+  6000 A are too narrow, and the background is that of the nearest wider gap
+  (`BKG_LOCAL` is False).
+- The original detector has no usable overlaps, so the match is not tested.
+
+**Exposures that lose the range of the signal (6695-6713 A).** There,
+order 53 starts at 6700-6708 A and order 54 ends before 6693 A:
+
+| Setup | Exposures | Only in the outer 10% | No data |
+|---|---|---|---|
+| `J0100_N255Hr` ECH 0.74 | HI.20141015.42110, .45209, .48254 | 6701.5-6713.0 | 6690-6701.5 |
+| `J0100_H204Hr` ECH 0.75 | HI.20151214.23651, .26105, HI.20151215.31541 | 6701.8-6713.3 | 6690-6701.8 |
+| `J0306` ECH 0.72 | HI.20171027.46862, .49615 | 6700.4-6712.0 | 6690-6700.4 |
+| `J0100_H237Hr` ECH 0.88 | HI.20151102.21149, .24809, .37180 | 6707.7-6719.2 | 6692.7-6707.7 |
+
+- In the first three, every line near 6703 A is in the outer 10%. The lines
+  are in the files, with `MASK` = 2.
+- The other setups of the mosaic lose nothing at 6695-6713 A. The three
+  original-detector exposures of the dev suite stop near 6000 A.
+- With `MASK` = 0 only and without `HS1700`, 8 of the 275 bins of 0.2 A at
+  6690-6745 A have fewer than three exposures without the signal, all between
+  6697.5 and 6703.7 A. Only these need the fill from `HS1700` in prompt #3.
+
+Checks: no NaN; no masked signal bin was lost; [O I] 5578.9 A is within 0.05 A
+in all but one exposure that covers it (0.08 A). I added four facts about the
+files to prompt #3 (grid, masks, 1997-05-09), and a question in Q&A/Sky models.
+Nothing in PypeIt or the dev suite was changed.

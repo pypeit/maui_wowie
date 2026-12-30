@@ -10,8 +10,9 @@ The steps, for each exposure, are:
        pixels along the slit.
     4. Mark the outer 10% at both ends of every order.
     5. Average the orders where they overlap, weighted by the inverse
-       variance.  The bins of all orders are on one grid, so there is no
-       interpolation.
+       variance.  The bins of all orders are on one grid.  The only
+       interpolation is over single empty bins, which occur where the bins are
+       narrower than the pixels.
 
 The blaze is measured from the raw flat and not from PypeIt's model of it.
 The model is missing in the setups without pixel flats, and has spikes at the
@@ -40,18 +41,21 @@ extracted spectra and two binary tables:
       ``SIGMA`` (electrons per second per Angstrom per pixel along the slit);
       ``BKG`` (the background that was subtracted, in the units of ``FLUX``; add
       it to undo the subtraction); ``NORDER`` (number of orders averaged);
-      ``SIGNAL`` (True where the Maui Wowie signal is masked); and ``MASK``.
+      ``INTERP`` (True where a single empty bin was filled from its
+      neighbors); ``SIGNAL`` (True where the Maui Wowie signal is masked); and
+      ``MASK``.
       ``MASK`` is 0 for good bins, 1 where there are no data (the spectra are
       0), and 2 where the only data are from the outer 10% of an order (the
       spectra are given).
     - ``ORDERS``: for each order, the wavelengths kept after the trim
       (``TRIMMIN``, ``TRIMMAX``); the lowest blaze between them
       (``BLAZEMIN``); the scatter of the flat about the fit (``BLAZE_RMS``);
-      the fraction of the flat used in the fit (``BLAZE_USED``); the mean background and its error in electrons
-      per second per pixel (``BKG``, ``BKG_ERR``); whether the background was
-      measured next to the order (``BKG_LOCAL``); and the ratio of the stitched
-      sky to that of the next order to the red in their overlap, with its error
-      (``JOIN``, ``JOIN_ERR``; both 0 if there is no overlap).
+      the fraction of the flat used in the fit (``BLAZE_USED``); the mean
+      background and its error in electrons per second per pixel (``BKG``,
+      ``BKG_ERR``); whether the background was measured next to the order
+      (``BKG_LOCAL``); and the ratio of the stitched sky to that of the next
+      order to the red in their overlap, with its error (``JOIN``,
+      ``JOIN_ERR``; both 0 if there is no overlap or if either is negative).
 
 Run :mod:`maui_wowie.sky_model.signal_mask` first.
 
@@ -402,6 +406,32 @@ def order_background(spec2d, order, column, level):
     return background, near, local
 
 
+def fill_single(part):
+    """
+    Fill the single empty bins of an order with the mean of their neighbors.
+
+    Parameters
+    ----------
+    part : :class:`astropy.table.Table`
+        The rows of the ``SPEC`` table of one order.  Modified in place.
+
+    Returns
+    -------
+    filled : :class:`numpy.ndarray`
+        Boolean array, True for the bins that were filled.
+    """
+    good = np.array(part['MASK'] == 0)
+    filled = np.zeros(len(part), dtype=bool)
+    # Only the bins with too few pixels, not those with too little of the slit
+    filled[1:-1] = good[:-2] & good[2:] & np.array(part['MASK'] == 1)[1:-1]
+    indx = np.flatnonzero(filled)
+    for key in ['SKY', 'SIGMA']:
+        part[key][indx] = (part[key][indx-1] + part[key][indx+1]) / 2
+    part['SIGNAL'][indx] = part['SIGNAL'][indx-1] | part['SIGNAL'][indx+1]
+    part['MASK'][indx] = 0
+    return filled
+
+
 def join_ratio(first, second, nmin=30):
     """
     Compare two orders where they overlap.
@@ -480,10 +510,12 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
     weight, total = np.zeros((2, nwave)), np.zeros((2, nwave))
     number = np.zeros((2, nwave), dtype=np.int16)
     signal = np.zeros((2, nwave), dtype=bool)
+    interp = np.zeros((2, nwave), dtype=bool)
     pedestal = np.zeros((2, nwave))
     good_bins, limits, lowest, backgrounds = [], [], [], []
     for info, (blaze_wave, curve) in zip(orders, blaze):
         part = spec[spec['ORDER'] == info['ORDER']]
+        filled = fill_single(part)
         wave = np.array(part['WAVE'])
         indx = np.round((wave - wave_range[0]) / step - 0.5).astype(int)
         factor = np.interp(wave, blaze_wave, curve)
@@ -507,6 +539,7 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
             pedestal[i,bins] += (values / norm)[use] / sigma[use]**2
             number[i,bins] += 1
             signal[i,bins] |= np.array(part['SIGNAL'])[use]
+            interp[i,bins] |= filled[use]
         good_bins.append((indx[good], flux[good], sigma[good]))
         limits.append((low, high))
         measured = factor[inside & (factor > 0)]
@@ -537,7 +570,8 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
     table = Table({
         'WAVE': wave_range[0] + step * (bins + 0.5), 'FLUX': flux.astype(np.float32),
         'SIGMA': sigma.astype(np.float32), 'BKG': pedestal.astype(np.float32),
-        'NORDER': norder, 'SIGNAL': signal[layer,bins], 'MASK': mask
+        'NORDER': norder, 'INTERP': interp[layer,bins],
+        'SIGNAL': signal[layer,bins], 'MASK': mask
     })
     table['WAVE'].unit = 'Angstrom'
     header['SKYUNIT'] = 'electron / (s Angstrom pixel)', 'Pixels along the slit'
