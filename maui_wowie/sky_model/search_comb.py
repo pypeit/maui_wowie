@@ -36,7 +36,9 @@ from scipy.signal import find_peaks
 
 from pypeit.spec2dobj import AllSpec2DObj
 
-from maui_wowie.plots.pypeit_dev_hires_maui import find_exposures, koa_id, rectify
+from maui_wowie.sky_model.extract import (
+    continuum, find_exposures, koa_id, load_contrast, rectify, wave_offset
+)
 
 
 def get_parser():
@@ -90,50 +92,6 @@ def get_parser():
         help='Output table.'
     )
     return parser
-
-
-def load_contrast(path, wave):
-    """
-    Load the Paranal atlas as the contrast of the lines to the continuum.
-
-    Parameters
-    ----------
-    path : :class:`pathlib.Path`
-        The atlas; vacuum wavelengths.
-    wave : :class:`numpy.ndarray`
-        Evenly spaced wavelengths at which to sample the contrast.
-
-    Returns
-    -------
-    contrast : :class:`numpy.ndarray`
-        Height above the local continuum divided by the continuum.
-    """
-    with fits.open(path) as hdu:
-        flux, atlas_wave = hdu[0].data.astype(float), hdu[1].data.astype(float)
-    flux = np.interp(wave, atlas_wave, flux)
-    base = continuum(flux, wave[1] - wave[0])
-    return flux / base - 1.
-
-
-def continuum(spec, step, width=12.):
-    """
-    Estimate the continuum with a running median.
-
-    Parameters
-    ----------
-    spec : :class:`numpy.ndarray`
-        Spectrum on an even wavelength grid.
-    step : :obj:`float`
-        Step of the grid (Angstroms).
-    width : :obj:`float`, optional
-        Width of the running median (Angstroms).
-
-    Returns
-    -------
-    base : :class:`numpy.ndarray`
-        The continuum.
-    """
-    return median_filter(spec, size=min(int(width / step), spec.size), mode='nearest')
 
 
 def search_exposure(
@@ -230,42 +188,6 @@ def search_exposure(
         flag_comb(lines, spacing)
         rows += lines
     return rows, cover
-
-
-def wave_offset(wave, paranal, limit=0.6, nmin=4):
-    """
-    Measure the offset of the wavelengths of an order from the airglow.
-
-    Parameters
-    ----------
-    wave : :class:`numpy.ndarray`
-        Wavelengths of the lines found in the order.
-    paranal : :obj:`tuple`
-        Wavelengths and contrast of the Paranal atlas.
-    limit : :obj:`float`, optional
-        Largest offset considered (Angstroms).
-    nmin : :obj:`int`, optional
-        Smallest number of matched lines for which an offset is measured.
-
-    Returns
-    -------
-    offset : :obj:`float`
-        Median of the measured minus the atlas wavelengths, or 0 if too few
-        lines match.
-    nmatch : :obj:`int`
-        Number of matched lines.
-    """
-    # Only the atlas lines that are bright enough to be unambiguous
-    peaks, _ = find_peaks(paranal[1], height=1., prominence=1.)
-    atlas = paranal[0][peaks]
-    if len(wave) == 0:
-        return 0., 0
-    diff = wave[:,None] - atlas[None,:]
-    nearest = diff[np.arange(len(wave)),np.argmin(np.absolute(diff), axis=1)]
-    nearest = nearest[np.absolute(nearest) < limit]
-    if len(nearest) < nmin:
-        return 0., len(nearest)
-    return float(np.median(nearest)), len(nearest)
 
 
 def flag_comb(lines, spacing, tolerance=0.1, nmin=3):

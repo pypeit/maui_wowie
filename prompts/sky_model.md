@@ -154,8 +154,10 @@ below:
 
 - It is in 23 of the 27 dev-suite HIRES exposures that cover 6703 Ang, on
   7 of 8 nights, at about 6695-6713 Ang.  On 1997-05-09 it is at 6714-6743
-  Ang.  Only `HS1700+6416` (2005-07-02) is free of it.  The comb was not
-  found elsewhere in 5000-7500 Ang.  See
+  Ang.  `HS1700+6416` (2005-07-02) has nothing at 6695-6713 Ang, but its
+  first three exposures have one faint line at 6726.5 Ang that must be
+  masked too; only the fourth (09:23 UT) is clean.  The comb was not found
+  elsewhere in 5000-7500 Ang.  See
   `plots/pypeit_dev_hires_maui.py`, `sky_model/search_comb.py` and its
   table `keck_hires/comb_search.ecsv`.
 - A median over exposures does **not** remove it.  It must be masked in
@@ -163,6 +165,10 @@ below:
 - Where too few exposures are left after masking, the HIRES model comes
   from `HS1700` and is flagged as poorly constrained, because the bright
   continuum of `HS1700` hides faint airglow.
+- The Paranal atlas has instrumental ghosts, broad bumps that are not
+  airglow, e.g., at 6690-6692 Ang; use `find_ghosts` of `extract.py` to
+  leave them out.  Its resolution (0.18 Ang at 6700 Ang) is lower than that
+  of most HIRES setups, so it can only be smoothed to match the others.
 - Lines that Paranal lacks but that are not the signal stay in the
   models, flagged: Ne I 7034.35 Ang (varies between exposures) and
   Hg I 5462.27 Ang.
@@ -325,6 +331,18 @@ Questions from Claude (Figures/PypeIt-Dev HIRES prompt #1, 2026-12-27):
    the model?** The figure covers 6690-6745 A in order 53 only. I
    recommend it.
 >A. Sure, do so.
+
+### Sky models
+
+Question from Claude (Sky models prompt #1, 2026-12-28):
+
+1. **Is the extraction good enough to apply to all HIRES exposures, and
+   should the 6726.5 A line of `HS1700+6416` be masked as signal?** See
+   `sky_extract_order53.pdf` and Logs/Sky models. I recommend masking it: it
+   varies between exposures and fills the slit, like the signal. The other
+   exposures can cover that wavelength.
+>A. Yes, the extraction looks good.  Yes, mask the 6726.5 A line of `HS1700+6416` as signal,
+although I doubt it is the Maui Wowie signal.
 
 ### Prep
 
@@ -1098,3 +1116,85 @@ Choices of mine to check: at least 0.4 A masked on each side of a line;
 "fewer than three unmasked exposures" as the limit for using `HS1700`; and
 filling the ESI, LRIS and DEIMOS models from the HIRES model where the
 signal cannot be avoided.
+
+#### 2026-12-28 -- Prompt #1: extraction code, tested on two HIRES setups
+
+Code:
+
+- `maui_wowie/sky_model/extract.py` (new). Run with
+  `conda run -n pypeit14 python -m maui_wowie.sky_model.extract` (17 s;
+  `-s` selects setups, or `-s all`).
+- `maui_wowie/plots/sky_extract_hires.py` (new) makes the figure.
+- `find_exposures`, `koa_id`, `rectify`, `continuum`, `load_contrast` and
+  `wave_offset` moved into `extract.py`; the two older scripts import them.
+  Their output does not change: the figure script measures the same lines,
+  and `comb_search.ecsv` agrees to 1 part in 10^14.
+
+Output, in `/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_hires/`:
+
+- `exposures/sky_<KOAID>.fits`, 8 files. `SPEC` has one row per order and
+  wavelength bin (0.03 A, one grid for all orders); `ORDERS` has one row per
+  order. The columns are described at the top of `extract.py`. Units are
+  electrons per second per pixel; use `SKY` (the data), not `SKYMODEL`.
+- `sky_extract_order53.pdf`: order 53 at 6690-6750 A, one page per setup.
+
+How it differs from the prompt or from the earlier scripts:
+
+- **Ends of the slit.** In the red orders the sky drops by up to half in the
+  last 10% of the slit. This made the data up to 13% too low compared with
+  the PypeIt sky model. Slit positions where the sky differs by more than
+  10% are now left out, order by order.
+- **Orders without an object model** use the object position of the
+  neighboring orders. With this, `J0306` ECH -0.86 order 53 is usable, and
+  its sky model agrees with the data to 5%.
+- **Wavelength offsets** are measured in each order and corrected above
+  0.01 A if significant; orders with too few lines are interpolated from
+  their neighbors. `J0306` ECH -0.86 is a constant velocity offset of about
+  -12 km/s.
+- **Paranal is not convolved to the HIRES resolution**, because its lines
+  (0.18 A at 6700 A) are broader than those of both setups (0.13-0.14 A).
+- **The atlas has 11 instrumental ghosts**, one per order of the
+  spectrograph that made it, at 6088 to 6766 A, including 6690-6692 A. They
+  are left out.
+
+Checks:
+
+- [O I], Na D2 and OH lines are within 0.02 A of their vacuum wavelengths in
+  the 8 exposures.
+- `SIGMA` agrees with the scatter between adjacent bins to 10% in 154 of the
+  172 orders, and to 18% in all of them.
+- The sky model and the data agree to 5% in every order but one (order 65 of
+  two `J0100` exposures).
+- The lines near 6703 A have the wavelengths and heights of `comb_search`.
+- Also run, into a scratch folder, on `J0306`, `J1723`, `J0100_H204Hr`
+  (15 exposures) and `J1218`. All completed, with no NaN in any file.
+  `SKYMODEL` is off by more than 5% in one or two orders of six of the 15.
+
+Results:
+
+- **`HS1700+6416` is not free of the signal, as I had reported.** Its first
+  three exposures (07:20, 08:01, 08:42 UT) have a line at 6726.5 A, at 7 to 9
+  sigma and about 10% of the continuum. It is present along the slit and
+  gone at 09:23 UT (0.5 sigma), and Paranal has no line there. I had
+  dismissed it as a bump in the continuum. It is a single line, not a comb,
+  within the range of the lines of 1997-05-09. If it is the signal, then
+  26 of the 27 exposures and all 8 nights have it. `HS1700` is still usable
+  at 6695-6713 A, where it shows no line.
+- **The bright continuum of `HS1700` is mostly not light from the sky.** The
+  atmospheric B band (6870-6876 A) is 2-5% deep in it, against 18% in the
+  spectrum of the quasar. Its airglow lines have normal strengths. Stray
+  light or detector glow would explain this; I have not found the source.
+
+Limits:
+
+- Isolated bad pixels or cosmic rays can remain in single bins, e.g.,
+  6716.80 A in HI.20050702.31351; `SKYMODEL` does not have it.
+- The airglow in order 53 is below the noise in `HS1700`, so the comparison
+  with Paranal there says little.
+- `J1218`: the object fills the slit. Orders 64-66 are lost (67 was rejected
+  by PypeIt), and the sky of the others may contain object light;
+  `OBJ_LIMIT` and `SLITFRAC` record this.
+
+I also corrected the statements about `HS1700` and Paranal in the
+introduction of Prompts/Sky models. Stopped here so that you can judge the
+result; the other setups have not been extracted into the data folder.

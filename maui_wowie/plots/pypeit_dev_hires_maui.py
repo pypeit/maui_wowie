@@ -35,18 +35,17 @@ from itertools import groupby
 from pathlib import Path
 
 from astropy.io import fits
-from astropy.table import Table
 from matplotlib import pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LogNorm
 from matplotlib.patches import Patch
 import numpy as np
 from scipy.signal import find_peaks
-from scipy.stats import trim_mean
 
 from pypeit.spec2dobj import AllSpec2DObj
 
 from maui_wowie.plots.sky_order import load_sky
+from maui_wowie.sky_model.extract import find_exposures, koa_id, rectify
 
 
 def get_parser():
@@ -108,55 +107,6 @@ def get_parser():
     return parser
 
 
-def find_exposures(redux, inventory):
-    """
-    Find the ``spec2d`` files of the science exposures.
-
-    Parameters
-    ----------
-    redux : :obj:`list` of :class:`pathlib.Path`
-        Folders with the reduced setups, in order of preference.
-    inventory : :class:`pathlib.Path`
-        Inventory of the development-suite frames.
-
-    Returns
-    -------
-    files : :obj:`list` of :class:`pathlib.Path`
-        One file per exposure, sorted by KOA identifier and thus by time.
-    """
-    tbl = Table.read(inventory)
-    # Science frames only: standards are flagged by frame type or by pointing
-    use = (
-        (tbl['spectrograph'] == 'keck_hires') & (tbl['frametype'] == 'science')
-        & np.logical_not(tbl['archive_std'])
-    )
-    science = {Path(name).name.split('.fits')[0] for name in tbl['filename'][use]}
-    files = {}
-    for root in redux:
-        for path in sorted(root.glob('*/Science/spec2d_*.fits')):
-            koaid = koa_id(path)
-            if koaid in science and koaid not in files:
-                files[koaid] = path
-    return [files[key] for key in sorted(files, key=lambda k: k.split('.')[1:])]
-
-
-def koa_id(path):
-    """
-    Get the KOA identifier of an exposure from the name of a PypeIt file.
-
-    Parameters
-    ----------
-    path : :class:`pathlib.Path`
-        PypeIt ``spec2d`` or ``spec1d`` file.
-
-    Returns
-    -------
-    koaid : :obj:`str`
-        The identifier, e.g., ``HI.20151102.33523``.
-    """
-    return path.name.split('_')[1].split('-')[0]
-
-
 def load_paranal(path, wave_range):
     """
     Load the Paranal sky atlas and find its lines.
@@ -183,92 +133,6 @@ def load_paranal(path, wave_range):
     wave, flux = wave[keep], flux[keep] / np.median(flux[keep])
     peaks, _ = find_peaks(flux, height=1.6, prominence=0.5)
     return wave, flux, wave[peaks]
-
-
-def rectify(spec2d, order, wave_edges, nspat):
-    """
-    Resample the sky of one order onto a grid of wavelength and slit position.
-
-    The sky is the science image minus the object model.  Pixels are assigned
-    to the order using the slit edges and not
-    :func:`~pypeit.slittrace.SlitTraceSet.slit_img`, because the latter leaves
-    out the slits that PypeIt flagged; order 53 is flagged in the reference
-    data (no flat-field correction).
-
-    Parameters
-    ----------
-    spec2d : :class:`~pypeit.spec2dobj.Spec2DObj`
-        The reduced exposure.
-    order : :obj:`int`
-        Echelle order.
-    wave_edges : :class:`numpy.ndarray`
-        Edges of the wavelength bins.
-    nspat : :obj:`int`
-        Number of bins along the slit.
-
-    Returns
-    -------
-    image : :class:`numpy.ma.MaskedArray`
-        Mean sky counts per pixel in each bin; shape is (nspat, nwave).  Bins
-        without good pixels are masked.
-    spec : :class:`numpy.ma.MaskedArray`
-        Sky spectrum: in each wavelength bin, the mean of the pixels away from
-        the object, after trimming the lowest and highest 10%.
-    """
-    slits = spec2d.slits
-    indx = np.where(slits.ech_order == order)[0][0]
-    left, right, _ = slits.select_edges()
-    left, right = left[:,[indx]], right[:,[indx]]
-
-    # Position along the slit, from 0 (left edge) to 1 (right edge)
-    position = (np.arange(spec2d.sciimg.shape[1])[None,:] - left) / (right - left)
-    vel_corr = 1. if spec2d.vel_corr is None else spec2d.vel_corr
-    wave = spec2d.waveimg / vel_corr
-
-    # The EXTRACT flag only means that the optimal extraction rejected a pixel
-    # because it did not match the object profile; keep those pixels
-    bitmask = spec2d.bpmmask.bitmask
-    good = np.logical_not(
-        bitmask.flagged(
-            spec2d.bpmmask.mask, flag=[key for key in bitmask.keys() if key != 'EXTRACT']
-        )
-    )
-    use = (
-        good & (position > 0) & (position < 1) & (wave > wave_edges[0])
-        & (wave < wave_edges[-1])
-    )
-    sky = (spec2d.sciimg - spec2d.objmodel)[use].astype(float)
-    iwave = np.digitize(wave[use], wave_edges) - 1
-    ispat = np.minimum((position[use] * nspat).astype(int), nspat - 1)
-
-    # Rectified image
-    nwave = wave_edges.size - 1
-    flat = ispat * nwave + iwave
-    number = np.bincount(flat, minlength=nspat * nwave)
-    total = np.bincount(flat, weights=sky, minlength=nspat * nwave)
-    image = np.ma.MaskedArray(total / np.maximum(number, 1), mask=number == 0)
-    image = image.reshape(nspat, nwave)
-
-    # Slit positions away from the object: the mean object model is below 2%
-    # of its peak
-    profile = np.bincount(ispat, weights=spec2d.objmodel[use], minlength=nspat)
-    profile = profile / np.maximum(np.bincount(ispat, minlength=nspat), 1)
-    if np.amax(profile) > 0:
-        away = (profile < 0.02 * np.amax(profile))[ispat]
-    else:
-        # PypeIt made no object model for this order, so the object is still
-        # in the image: use the faintest half of the slit.  The median over
-        # wavelength is insensitive to the lines.
-        profile = np.ma.median(image, axis=1)
-        away = (profile <= np.ma.median(profile)).filled(False)[ispat]
-
-    # Spectrum
-    spec = np.ma.masked_all(nwave)
-    for i in range(nwave):
-        pixels = sky[away & (iwave == i)]
-        if pixels.size >= 8:
-            spec[i] = trim_mean(pixels, 0.1)
-    return image, spec
 
 
 def find_lines(wave, spec, paranal, threshold=5.):
