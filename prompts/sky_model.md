@@ -259,6 +259,10 @@ any line at 6690-6745 Ang that is not in Paranal.
 Use Opus 5.6.  Log your work in Logs.
 
 4. Repeat prompts #1-#3 for ESI with the same code, extended as needed.
+Read Logs/Reduce, prompt #3 first: the signal is already seen in six of the
+eight exposures, at 6716-6724 Ang; the 0.5 arcsec slit partly resolves the
+comb; and the exposures of the Wolf-Rayet stars have nebular lines and, for
+WR 104 and WR 125, light of the star in the sky.
 One model per slit width; there are only 2 or 3 exposures of one night
 for each, so a median rejects little.  First look for the signal in each
 exposure: ESI does not resolve the 1.33 Ang comb, so compare 6690-6745
@@ -357,6 +361,7 @@ Question from Claude (Sky models prompt #2, 2026-12-30):
    be added back. It changes the continuum only, not the lines. It explains
    the bright continuum of `HS1700`: 97% of that is background. I recommend
    keeping the subtraction. See Logs/Sky models, prompt #2.
+>A. Yes, keep the subtraction.
 
 ### Prep
 
@@ -687,6 +692,15 @@ Put that script in `maui_wowie/plots/` and reuse any previous code in that folde
 that you can.  Call this new plot `pypeit_dev_hires_maui.pdf` and the script
 to generate it `pypeit_dev_hires_maui.py`.  Include the date in the figure.
 
+Question from Claude (Reduce prompt #3, 2026-12-30):
+
+5. **How should I use the two contaminated Wolf-Rayet exposures (WR 104 and
+   WR 125)?** Most of their "sky" continuum is light of the star. I suggest
+   leaving both out of the ESI sky model, so that the 0.5 arcsec model comes
+   from the WR 98a exposure alone (1450 s, clean, but with nebular lines and
+   the signal). See Logs/Reduce, prompt #3.
+>A. Agreed, leave both of those out
+
 
 ## Logs
 
@@ -1008,6 +1022,104 @@ the object model, observatory frame, 6690-6715 A; the airglow lines at
   instrument, or a laser scattered into the beam.
 - This was a throwaway script on a narrow range. I have not searched the
   rest of 5000-7500 A. See Q&A/Reduce question 4.
+
+#### 2026-12-30 -- Prompt #3: ESI reductions
+
+There were no new answers in Q&A/Reduce since prompt #2; your answer 3
+(ignore the standards) is followed.
+
+Code: `maui_wowie/sky_model/run_esi.py` (new), run as
+
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_esi
+
+(`-s` setups, `-t` threads, `--setup_only`, `--report_only`). It runs
+`pypeit_setup`, edits the PypeIt file and runs `run_pypeit`. PypeIt and the dev
+suite were not modified. PypeIt 3.0.2.dev49+g702cb79c1.
+
+Output: `REDUX_OUT/keck_esi/<setup>` (5.8 GB), and `reduction_keck_esi.ecsv` and
+`reduction_keck_esi_orders.ecsv` (one row per order and object) in
+`/Users/xavier/Astronomy/data/MauiWowie/sky_model/`.
+
+**All three setups completed**, in 26 minutes in parallel. All 8 science frames
+have a `spec2d` and a `spec1d` file:
+
+| Setup | Science frames | Time (min) | Orders | Wavelengths (A) | Orders in 5000-7500 A |
+|---|---|---|---|---|---|
+| `1arc_1x1` | 3 | 22 | 6-15 | 3794-10931 | 5 |
+| `50arc_1x1` | 3 | 26 | 6-15, no 14 | 3758-10934 | 5 |
+| `75arc_1x1` | 2 | 18 | 6-15 | 3788-10935 | 5 |
+
+Orders 12 to 8 cover 5000-7500 A without gaps: 4680-5477, 5104-5973, 5612-6568,
+6233-7295 and 7009-8204 A.
+
+**Changes to the PypeIt files made by `pypeit_setup`:**
+
+- The four standards were removed (HZ 43, Feige 34, BD+25 3941, WR 137).
+- The flats are also typed `scattlight`, and the bias frames are not used, as in
+  the dev-suite file of `Ech_1x1`. Without the first, PypeIt does not subtract
+  scattered light, because `pypeit_setup` does not assign that type for ESI.
+- `75arc_1x1`: PypeIt crashed at first (IndexError in `map_fwhm`). The lamps were
+  taken separately, and the clipping in the average of the arcs removed the CuAr
+  lines, which are in one frame of three. The clipping is now off for the arcs.
+- `50arc_1x1`: the arcs are only 10 s long, and PypeIt rejected orders 11-15. The
+  threshold of the cross-correlation is now 0.25 (default 0.5). Each exposure
+  uses the arc of its own target, because the first arc is offset by 0.45 pixels
+  from the other two.
+
+**Wavelengths.** Airglow lines (5578.9, 6302.0 and 6365.5 A) are within 0.15 A
+of their known wavelengths (0.23 A in one case, in WR 125); Na I and the OH lines above 7200 A, partly blended,
+within 0.3 A. A pixel is 0.21-0.29 A. The arcs of `1arc_1x1` and `75arc_1x1` were
+taken in the afternoon, so flexure is expected.
+
+- In `50arc_1x1`, order 12 (used for 5000-5104 A only) has just 4 or 5 arc lines.
+  Its wavelengths come from the fit to all orders and agree with those of the
+  other setups to 0.2 A for WR 98a and WR 104, but are off by up to 0.8 A for
+  WR 125.
+- Failures that do not matter here: order 14 of `50arc_1x1` was rejected, and the
+  local sky fit failed in order 15 of six exposures (below 4400 A).
+
+**Is the sky contaminated by the Wolf-Rayet stars?** Yes for two of three. Median
+sky (e-/hour/pixel) in order 9, 6233-7295 A, after removing the object:
+
+| Target | Star / sky | Sky at the slit ends | PypeIt sky model |
+|---|---|---|---|
+| WR 98a | 39 | 36 | 38 |
+| WR 104 | 600 | 139 | 198 |
+| WR 125 | 560 | 141 | 163 |
+
+- **WR 98a is usable.** The sky is flat along the slit. Only order 8 (above
+  7009 A) shows traces of the star in the sky.
+- **WR 104 and WR 125 are contaminated.** The sky rises towards the star, and is
+  four times higher than for WR 98a even at the ends of the slit, 0.6 to 1.9
+  hours later the same night. About three quarters of it is therefore probably
+  light of the star. In WR 104 the broad emission of the star near 6580 A is
+  visible in it.
+- All three have nebular lines that are not sky. H alpha is strong in WR 104 and
+  WR 125; [N II] 6585.3 A and **[S II] 6718.3 and 6732.7 A, inside the range of the
+  signal,** are clear in WR 98a and WR 104.
+
+**The signal seems to be in the ESI data too.** A line that fills the slit, is not
+in Paranal, and differs in wavelength between nights:
+
+| UT date | Exposure | Strongest line (A) | Equivalent width (A) |
+|---|---|---|---|
+| 2021-04-04 | ES.20210404.24564 | 6717.3 | 18.5 |
+| 2021-04-04 | ES.20210404.25219 | 6716.1 | 11.5 |
+| 2021-04-04 | ES.20210404.25875 | 6716.1 | 15.0 |
+| 2021-05-03 | ES.20210503.40417 | 6723.1 | 1.0 |
+| 2021-05-03 | ES.20210503.46524 | 6723.1 | 1.8 |
+| 2021-06-05 | ES.20210605.42843 (WR 98a) | 6723.1 | 5.6 |
+
+- In WR 98a, fainter lines follow at 6724.3, 6725.8, 6727.0 and 6728.8 A, a mean
+  spacing of 1.4 A, like the comb. The 0.5 arcsec slit (0.8 A) partly resolves
+  it, contrary to what I assumed in Sky models prompt #4.
+- The two contaminated exposures are too noisy to tell.
+- So every ESI night (3 of 3) has it, and no clean exposure is free of it. The
+  equivalent widths are from a quick sum over 6690-6745 A without [S II], and
+  include weak airglow (up to about 1 A), so those of 2021-05-03 are uncertain.
+- Throwaway check, plotted in `keck_esi/esi_line_check.png` in the folder above.
+
+I added these facts to Sky models prompt #4, and a question in Q&A/Reduce.
 
 ### Figures
 
