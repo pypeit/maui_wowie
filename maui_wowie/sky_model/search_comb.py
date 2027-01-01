@@ -17,11 +17,15 @@ For every exposure and every echelle order in the wavelength range, the script
 The lines of all exposures are written to one table.  The spectra are not
 saved.
 
+With ``--models``, the same search is run on the sky models made by
+:mod:`maui_wowie.sky_model.combine` instead of the exposures.
+
 Run :mod:`maui_wowie.sky_model.run_devsuite` first.
 
 Usage::
 
     conda run -n pypeit14 python -m maui_wowie.sky_model.search_comb
+    conda run -n pypeit14 python -m maui_wowie.sky_model.search_comb --models
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -36,8 +40,10 @@ from scipy.signal import find_peaks
 
 from pypeit.spec2dobj import AllSpec2DObj
 
+from maui_wowie.sky_model.combine import FLAG_BITS
 from maui_wowie.sky_model.extract import (
-    continuum, find_exposures, koa_id, load_contrast, rectify, wave_offset
+    atlas_contrast, ATLAS_POWER, continuum, find_exposures, koa_id, load_contrast, PRODUCTS,
+    rectify, SPECTROGRAPHS, wave_offset
 )
 
 
@@ -88,8 +94,17 @@ def get_parser():
     )
     parser.add_argument('--nproc', type=int, default=9, help='Number of parallel processes.')
     parser.add_argument(
-        '--outfile', type=Path, default=data / 'sky_model' / 'keck_hires' / 'comb_search.ecsv',
-        help='Output table.'
+        '--models', action='store_true',
+        help='Search the sky models of --spectrograph instead of the exposures.'
+    )
+    parser.add_argument(
+        '--spectrograph', choices=sorted(SPECTROGRAPHS), default='keck_hires',
+        help='Spectrograph of the models.'
+    )
+    parser.add_argument(
+        '--outfile', type=Path, default=None,
+        help='Output table.  Default is comb_search.ecsv, or model_lines.ecsv for the models, in '
+             'the folder of the spectrograph.'
     )
     return parser
 
@@ -159,35 +174,76 @@ def search_exposure(
         cover.append((int(order), float(wave[good][0]), float(wave[good][-1])))
 
         wave, spec = wave[good], spec[good].filled(0.) / exptime
-        base = continuum(spec, step)
-        excess = spec - base
-        # Running noise from the differences of adjacent bins, which are
-        # insensitive to the lines; not allowed below the mean of the order
-        diff = np.absolute(np.diff(spec, append=spec[-1]))
-        noise = 1.4826 * median_filter(diff, size=min(301, diff.size), mode='nearest')
-        noise = np.maximum(noise / np.sqrt(2.), 1.4826 * np.median(diff) / np.sqrt(2.))
-        # A quantized, very faint sky can have no scatter at all
-        noise = np.maximum(noise, 1e-6)
-
-        peaks, _ = find_peaks(excess / noise, height=threshold, prominence=threshold, distance=4)
-        offset, nmatch = wave_offset(wave[peaks], paranal)
-        lines = []
-        for j in peaks:
-            contrast = excess[j] / max(base[j], noise[j])
-            near = np.absolute(paranal[0] - wave[j] + offset) < 0.2
-            level = np.amax(paranal[1][near])
-            lines.append({
+        found = find_lines(wave, spec, step, paranal, threshold)
+        lines = [
+            {
                 'koaid': koa_id(path), 'setup': path.parents[1].name,
-                'date': f'{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}', 'order': int(order),
-                'wave': wave[j], 'height': excess[j], 'snr': excess[j] / noise[j],
-                'contrast': contrast, 'paranal': level,
-                'offset': offset, 'nmatch': nmatch,
-                # An atlas line at this wavelength, of comparable contrast
-                'airglow': bool(level > 0.2 and contrast < 4. * level), 'comb': False
-            })
+                'date': f'{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}', 'order': int(order), **line
+            } for line in found
+        ]
         flag_comb(lines, spacing)
         rows += lines
     return rows, cover
+
+
+def find_lines(
+    wave, spec, step, paranal, threshold=5., width=12., sigma=None, min_level=0.2, half=0.2
+):
+    """
+    Find the narrow lines in a spectrum and match them to the airglow.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Wavelengths of the good bins.
+    spec : :class:`numpy.ndarray`
+        Spectrum.
+    step : :obj:`float`
+        Width of the bins (Angstroms).
+    paranal : :obj:`tuple`
+        Wavelengths and contrast of the Paranal atlas.
+    threshold : :obj:`float`, optional
+        Lowest prominence of a line, in units of the noise per bin.
+    width : :obj:`float`, optional
+        Width of the running median for the continuum (Angstroms).
+    sigma : :class:`numpy.ndarray`, optional
+        Error of the spectrum.  The noise is not allowed below it.
+    min_level : :obj:`float`, optional
+        Lowest contrast of the atlas that counts as an airglow line.
+    half : :obj:`float`, optional
+        Largest distance to the atlas line (Angstroms).
+
+    Returns
+    -------
+    lines : :obj:`list` of :obj:`dict`
+        One entry per line.  ``comb`` is False; see :func:`flag_comb`.
+    """
+    base = continuum(spec, step, width=width)
+    excess = spec - base
+    # Running noise from the differences of adjacent bins, which are
+    # insensitive to the lines; not allowed below the mean of the order
+    diff = np.absolute(np.diff(spec, append=spec[-1]))
+    noise = 1.4826 * median_filter(diff, size=min(301, diff.size), mode='nearest')
+    noise = np.maximum(noise / np.sqrt(2.), 1.4826 * np.median(diff) / np.sqrt(2.))
+    # A quantized, very faint sky can have no scatter at all
+    noise = np.maximum(noise, 1e-6)
+    if sigma is not None:
+        noise = np.maximum(noise, sigma)
+
+    peaks, _ = find_peaks(excess / noise, height=threshold, prominence=threshold, distance=4)
+    offset, nmatch = wave_offset(wave[peaks], paranal)
+    lines = []
+    for j in peaks:
+        contrast = excess[j] / max(base[j], noise[j])
+        near = np.absolute(paranal[0] - wave[j] + offset) < half
+        level = np.amax(paranal[1][near])
+        lines.append({
+            'wave': wave[j], 'height': excess[j], 'snr': excess[j] / noise[j],
+            'contrast': contrast, 'paranal': level, 'offset': offset, 'nmatch': nmatch,
+            # An atlas line at this wavelength, of comparable contrast
+            'airglow': bool(level > min_level and contrast < 4. * level), 'comb': False
+        })
+    return lines
 
 
 def flag_comb(lines, spacing, tolerance=0.1, nmin=3):
@@ -222,6 +278,70 @@ def flag_comb(lines, spacing, tolerance=0.1, nmin=3):
                 line['comb'] = True
 
 
+def search_models(spectrograph, paranal, spacing, outfile):
+    """
+    Search the sky models of a spectrograph and write the lines to disk.
+
+    Parameters
+    ----------
+    spectrograph : :obj:`str`
+        Name of the spectrograph.
+    paranal : :class:`pathlib.Path`
+        Paranal sky atlas.
+    spacing : :obj:`float`
+        Spacing of the comb (Angstroms).
+    outfile : :class:`pathlib.Path`
+        Output table.
+    """
+    width = SPECTROGRAPHS[spectrograph]['continuum']
+    files = sorted((PRODUCTS / spectrograph / 'models').glob('sky_model_*.fits'))
+    if len(files) == 0:
+        raise FileNotFoundError(f'No models of {spectrograph}.')
+    rows = []
+    for path in files:
+        with fits.open(path) as hdu:
+            wave, spec, sigma = (
+                hdu[key].data.astype(float) for key in ['WAVELENGTH', 'FLUX', 'SIGMA']
+            )
+            flags, nexp = hdu['FLAGS'].data, hdu['NEXP'].data
+            power = hdu[0].header['RESOLVE']
+        # The models are less noisy than the exposures, so that fainter lines
+        # of the atlas are seen
+        fine = np.arange(wave[0] - 20, wave[-1] + 20, 0.05)
+        atlas = fine, atlas_contrast(
+            paranal, fine, power=power if power < ATLAS_POWER else None, width=width
+        )
+        # NEXP is 0 where the lines are from the atlas
+        good = flags != FLAG_BITS['NODATA']
+        found = find_lines(
+            wave[good], spec[good], wave[1] - wave[0], atlas, width=width, sigma=sigma[good],
+            min_level=0.1, half=max(0.2, 0.5 * 6700. / power)
+        )
+        flag_comb(found, spacing)
+        for line in found:
+            nearest = np.argmin(np.absolute(wave - line['wave']))
+            rows.append({
+                'model': path.stem[10:], **line, 'nexp': nexp[nearest], 'flags': flags[nearest]
+            })
+        text = [
+            f'{x["wave"]:.2f}' for x in found if not x['airglow'] and 6690. < x['wave'] < 6745.
+        ]
+        print(
+            f'{path.stem[10:]}: {len(found)} lines, {sum(not x["airglow"] for x in found)} not '
+            f'airglow, {sum(x["comb"] for x in found)} comb; not airglow at 6690-6745 A: '
+            f'{" ".join(text)}'
+        )
+    table = Table(rows=rows)
+    for name, fmt in [
+        ('wave', '.2f'), ('height', '.3e'), ('snr', '.1f'), ('contrast', '.2f'),
+        ('paranal', '.2f'), ('offset', '.2f')
+    ]:
+        table[name].info.format = fmt
+    table['wave'].unit = 'Angstrom'
+    table.write(outfile, format='ascii.ecsv', overwrite=True)
+    print(f'Wrote: {outfile} ({len(table)} lines, {len(files)} models)')
+
+
 def main(args):
     """
     Run the search.
@@ -231,6 +351,16 @@ def main(args):
     args : :class:`argparse.Namespace`
         Parsed command-line arguments; see :func:`get_parser`.
     """
+    outfile = args.outfile
+    if outfile is None:
+        name = 'model_lines.ecsv' if args.models else 'comb_search.ecsv'
+        outfile = PRODUCTS / args.spectrograph / name
+    if args.models:
+        search_models(args.spectrograph, args.paranal, args.spacing, outfile)
+        return
+    if args.spectrograph != 'keck_hires':
+        raise ValueError('The exposures can only be searched for keck_hires.')
+
     files = sorted((args.reference / 'Science').glob('spec2d_*-Q1645+5520_*.fits'))
     files += sorted(args.redux_orig.glob('*red*/Science/spec2d_*0913*.fits'))
     files += find_exposures(args.redux, args.inventory)
@@ -254,8 +384,8 @@ def main(args):
     table['height'].unit = 'electron / (pixel s)'
     # The wavelengths searched, needed to interpret the lack of a line
     table.meta['cover'] = {koa_id(f): [list(x) for x in r[1]] for f, r in zip(files, results)}
-    args.outfile.parent.mkdir(parents=True, exist_ok=True)
-    table.write(args.outfile, format='ascii.ecsv', overwrite=True)
+    outfile.parent.mkdir(parents=True, exist_ok=True)
+    table.write(outfile, format='ascii.ecsv', overwrite=True)
 
     # Report
     for path, (lines, cover) in zip(files, results):
@@ -265,7 +395,7 @@ def main(args):
             f'{koa_id(path)}: {len(cover)} orders, {len(lines)} lines, {other} not airglow, '
             f'comb: {" ".join(comb)}'
         )
-    print(f'Wrote: {args.outfile} ({len(table)} lines, {len(files)} exposures)')
+    print(f'Wrote: {outfile} ({len(table)} lines, {len(files)} exposures)')
 
 
 if __name__ == '__main__':

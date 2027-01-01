@@ -285,6 +285,11 @@ will not remove it.  Most setups have a single exposure, so list those.
 Compare the `long_600_7500_d560` model with the archived
 `sky_LRISr_600_7500_5460_7950.fits` as a check, and look for the signal
 in that archived spectrum too.
+Notes from prompt #4: `sky_model/excess.py` compares a spectrum with the
+HIRES model at its resolution and masks the excess; its scale needs OH
+lines on both sides of the signal.  The settings of each spectrograph are in
+`SPECTROGRAPHS` in `extract.py`.  Diffuse [S II] at 6718 and 6732 Ang can look
+like the signal at this resolution.
 Use Opus 5.6.  Log your work in Logs.
 
 6. Build the sky models for DEIMOS, one per setup, with the code from
@@ -362,6 +367,18 @@ Question from Claude (Sky models prompt #2, 2026-12-30):
    the bright continuum of `HS1700`: 97% of that is background. I recommend
    keeping the subtraction. See Logs/Sky models, prompt #2.
 >A. Yes, keep the subtraction.
+
+Question from Claude (Sky models prompts #3 and #4, 2026-12-30):
+
+3. **Should the 1.3 A of the combined HIRES model that are filled in from
+   `HS1700+6416` come from Paranal instead?** `HS1700` has bumps of 3 to 4 sigma
+   at 6702.9 and 6703.7 A. All six ESI exposures have nothing there (mean
+   0.001 +/- 0.002, against 0.018 e-/s/A/arcsec2 in the HIRES model), and
+   neither has Paranal. They are noise or a trace of the signal. I recommend
+   the Paranal atlas, scaled to the airglow lines of the model, for these bins
+   and for the filled bins of the setups. I have kept `HS1700`, as you asked;
+   the bins are flagged. The ESI models are nearly unaffected.
+>A. Yes, let's use Paranal for the filled bins.
 
 ### Prep
 
@@ -1438,3 +1455,169 @@ Checks: no NaN; no masked signal bin was lost; [O I] 5578.9 A is within 0.05 A
 in all but one exposure that covers it (0.08 A). I added four facts about the
 files to prompt #3 (grid, masks, 1997-05-09), and a question in Q&A/Sky models.
 Nothing in PypeIt or the dev suite was changed.
+
+#### 2026-12-30 -- Prompt #3: HIRES sky models
+
+Not run before, and needed by prompt #4, so I did it first, as written. Read your
+answer in Q&A/Sky models: the background subtraction is kept.
+
+Code: `maui_wowie/sky_model/combine.py` and `maui_wowie/plots/sky_models_hires.py`
+(new); `search_comb.py --models` searches the models (its search of the exposures
+gives the same lines as before). Run with
+`conda run -n pypeit14 python -m maui_wowie.sky_model.combine keck_hires` (5 s).
+
+Output, in `/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_hires/`:
+
+- `models/sky_model_<setup>.fits` (13 setups) and `models/sky_model_combined.fits`.
+  Images: `FLUX`, `WAVELENGTH`, `SIGMA`, `CONTINUUM`, `P16`, `P84`, `NEXP`,
+  `NNIGHT`, `PARANAL` and `FLAGS`; the bits are in the header of `FLAGS`. The
+  exposures used are in the table `EXPOSURES`.
+- `model_lines.ecsv`: the lines found in the models.
+- `sky_models_signal.pdf`: the comparison at 6690-6750 A.
+
+**Result: no model has a line at 6690-6745 A that is not in Paranal, and no
+comb there.**
+
+The combined model has R = 35000, 0.03 A bins, 30 exposures of 8 nights, and
+covers all of 5000-7500 A. It is per square arcsecond. Only 1.3 A, between
+6697.4 and 6703.8 A, had to be filled in from `HS1700`.
+
+| Setup | R | Exposures | Nights | Coverage | Filled (A) |
+|---|---|---|---|---|---|
+| `HS1700` | 51500 | 4 | 1 | 94% | - |
+| `J0100_H204Hr` ECH -0.82 | 47400 | 2 | 1 | 68% | 16.4 |
+| `J0100_H204Hr` ECH 0.75 | 53400 | 3 | 2 | 64% | 3.5 |
+| `J0100_H237Hr` ECH -0.91 | 46800 | 4 | 1 | 77% | 10.1 |
+| `J0100_H237Hr` ECH 0.88 | 53800 | 3 | 1 | 75% | - |
+| `J0100_N255Hr` ECH 0.74 | 52800 | 3 | 1 | 80% | 3.3 |
+| `J0306` ECH -0.86 | 46500 | 2 | 1 | 87% | 13.5 |
+| `J0306` ECH 0.72 | 52100 | 2 | 1 | 77% | 3.4 |
+| `J1218` | 35300 | 1 | 1 | 78% | 2.4 |
+| `J1723` ECH -0.15 | 39000 | 4 | 1 | 94% | 12.4 |
+| `J1723` ECH 0.08 | 39700 | 2 | 1 | 94% | 16.7 |
+| `q0913` ECH 0.29 | 50300 | 2 | 1 | 39% | - |
+| `q0913` ECH 0.00 | 38300 | 1 | 1 | 33% | - |
+
+Choices of mine:
+
+- The model is the median of the continua plus the median of the lines above
+  them. A median of the spectra has steps where the number of exposures changes.
+- In the combined model every setup has the same weight, apart from its noise.
+  The continuum leaves out `HS1700` (nearly all background) and `J1218` (the
+  object fills the slit).
+- The lines filled in are scaled to the OH lines of the model at 6600-6950 A.
+
+**The three original-detector exposures can be added, but I did not.** Their
+wavelengths and resolution are good enough, after scaling the lines by about 0.3
+(lower throughput). They only reach 6074 and 5885 A, add 2 nights to 3 at
+5000-5500 A, change the bright lines by 0.3% (median) and do not lower the noise.
+`--original` adds them.
+
+Other lines that Paranal lacks: Hg I 5462.3 and Ne I 7034.3 A (flagged `LAMP`), and
+about 50 faint ones in the combined model, at 10-25% of the continuum, below what
+the atlas shows. The lines at 6088.6, 6277.3 and 6546.9 A are inside ghosts of the
+atlas, so they cannot be compared.
+
+Limits:
+
+- The bumps of `HS1700` at 6702.9 and 6703.7 A are probably not real; see Q&A.
+  (No longer in the models; see the 2026-12-31 entry.)
+- The continuum of the setups other than `J1723` is uncertain (see prompt #2);
+  it is negative in 12% of the bins of `HS1700` and 18% of `J1218`.
+- `J0306` ECH 0.72 has false lines at 6832-6838 A, in the outer part of an order.
+
+#### 2026-12-30 -- Prompt #4: ESI sky models
+
+Read your answer in Q&A/Reduce: WR 104 and WR 125 are left out. That leaves six
+exposures of three nights.
+
+Code: `extract.py` and `stitch.py` now have `--spectrograph keck_esi` (the 37
+HIRES files come out identical), and `combine.py` takes `keck_esi`. New:
+`maui_wowie/sky_model/excess.py` and `maui_wowie/plots/sky_models_esi.py`. To
+repeat, run `extract`, `excess`, `stitch` and `combine` in this order.
+
+Output, in `/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_esi/`:
+`exposures/`, `stitched/`, `models/sky_model_<setup>.fits`,
+`signal_regions.ecsv`, `model_lines.ecsv` and `sky_models_signal.pdf`.
+
+**All six exposures show an excess over the HIRES model at 6690-6745 A:**
+
+| UT | Target | Strongest (A) | Masked (A) | Equivalent width (A) | S/N |
+|---|---|---|---|---|---|
+| 2021-04-04 06:49 | DCLS1030 | 6717.9 | 6703.8-6727.0 | 13.0 | 70 |
+| 2021-04-04 07:00 | DCLS1030 | 6716.4 | 6704.3-6725.8 | 11.0 | 71 |
+| 2021-04-04 07:11 | DCLS1030 | 6716.1 | 6704.5-6725.8 | 11.4 | 61 |
+| 2021-05-03 11:13 | J1500 | 6723.4 | 6719.0-6730.0 | 0.5 | 14 |
+| 2021-05-03 12:55 | J1650 | 6723.1 | 6714.8-6735.5 | 1.4 | 29 |
+| 2021-06-05 11:54 | WR 98a | 6723.1 | 6712.5-6734.8 | 5.1 | 41 |
+
+- These replace the rough widths in Logs/Reduce, prompt #3. The value for WR 98a
+  is without [S II] (1.2 A).
+- J1650 also has a weak excess at 6717.6 A (0.14 A, included above). With the bump
+  at 6732 A, it is more likely diffuse [S II] than the signal. J1500 has the same
+  bumps, and Paranal has a similar pair at 6719 and 6733.5 A.
+
+**The models.** All cover 5000-7500 A in 0.25 A bins:
+
+| Setup | R | FWHM at 6700 A | Exposures | Nights | Filled from HIRES |
+|---|---|---|---|---|---|
+| `1arc_1x1` | 4230 | 1.58 A | 3 | 1 | 6704.5-6725.8 A |
+| `75arc_1x1` | 6060 | 1.11 A | 2 | 1 | 6719.0-6730.0 A |
+| `50arc_1x1` | 8770 | 0.76 A | 1 | 1 | 6712.5-6734.8 A, and nebular lines |
+
+- **`75arc_1x1` and `50arc_1x1` come from fewer than three exposures** (`FEWEXP` in
+  the header, `FEW` in `FLAGS`).
+- No model has a line at 6690-6745 A that is not in Paranal.
+- `75arc_1x1` rests on J1500 alone at 6714.8-6719.0 and 6730.0-6735.5 A.
+- In WR 98a, H alpha, [N II], [S II] and [O III] 5008 A are masked too, and flagged
+  `NEBULAR`.
+
+Differences from HIRES:
+
+- **The background between the orders is not subtracted.** PypeIt already
+  subtracts scattered light for ESI. What is left between the orders is several
+  times brighter than what is left in them; subtracting it made orders 9 and 8
+  disagree by a factor of 5.
+- **Orders are used only where their blaze is above 35% of the peak.** The orders
+  overlap, so nothing is lost. They now agree to 14% in `1arc_1x1` and
+  `75arc_1x1`, and to 27% in WR 98a.
+- The bins are 0.25 A wide and the continuum is measured over 40 A.
+
+Limits:
+
+- **The continuum of the ESI models is uncertain by 20-50%.** Some additive light
+  is left; I estimate it from the overlap of orders 10 and 9 as 20% of the peak
+  continuum in `1arc_1x1`, 35% in `75arc_1x1` and 50% in `50arc_1x1`.
+- A single exposure cannot reject cosmic rays. The `50arc_1x1` model has one at
+  5667.1 A, and there may be fainter ones.
+- The wavelength offsets, up to 0.17 A, are corrected order by order.
+
+Checks: no NaN in any file, and the FITS files pass verification. PypeIt and the
+dev suite were not changed.
+
+#### 2026-12-31 -- Filled bins of the HIRES models now from Paranal
+
+Followed your answer to Q&A/Sky models question 3. This replaces the statements
+above that bins are filled in from `HS1700`.
+
+- `combine.py` fills the HIRES models with the lines of the Paranal atlas (without
+  its ghosts), at the resolution of the model and scaled to its airglow lines at
+  6600-6950 A. The flag is still `FILLED`. `NEXP` and `NNIGHT` are 0 in these bins,
+  and `SIGMA` is the scatter between the model and the scaled atlas.
+- The same bins are filled as before, 1.3 A in the combined model. The one addition is
+  0.8 A at 6726.1-6726.9 A in the model of `HS1700` itself, which was left as it was.
+- In the combined model, bins where the only exposures left are those of `HS1700`
+  are still filled. Otherwise its bumps would stay in.
+- The bumps at 6702.9 and 6703.7 A are gone. No bin outside the filled ones changed.
+- The atlas has R = 37000, so the filled lines are slightly too broad in the setups
+  with a higher resolution.
+- I reran the ESI search, stitching and models on the new HIRES model. The masks are
+  the same, the equivalent widths change by less than 1%, and the filled bins by less
+  than 1% of the bright lines.
+- No model has a line at 6690-6745 A that is not in Paranal. Both
+  `sky_models_signal.pdf` and both `model_lines.ecsv` are updated.
+- Side effect: Paranal has broad features at 6715-6720 and 6731-6734 A that are
+  several times weaker in the combined HIRES model (perhaps diffuse [S II]). The
+  combined and ESI models are not affected. In the setups `J0100_H204Hr` ECH -0.82 and
+  `J1723` ECH 0.08, the filled bins reach 6718.5 and 6718.3 A and include the edge of
+  the first feature (up to 0.10 and 0.05 e-/s/A/arcsec2).

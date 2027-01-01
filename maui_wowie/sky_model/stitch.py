@@ -1,5 +1,5 @@
 r"""
-Stitch the orders of the Keck/HIRES sky spectra into one spectrum per exposure.
+Stitch the orders of the echelle sky spectra into one spectrum per exposure.
 
 The steps, for each exposure, are:
 
@@ -27,6 +27,12 @@ blaze would make adjacent orders disagree.  It has no effect on narrow lines.
 In some setups the gaps between the bluest orders are too narrow, and the
 nearest measured gap is used instead.
 
+For ESI, PypeIt does subtract the scattered light, and steps 2 and 4 differ (see
+:data:`~maui_wowie.sky_model.extract.SPECTROGRAPHS`): no background is subtracted,
+because the light left between the orders is brighter than that in them, and an
+order is only used where its blaze is above 35% of the peak.  There, the
+additive light that is left matters least.
+
 The flat is the product of the blaze, the response and the spectrum of the
 lamp.  If every order were divided by its flat and scaled to its own peak,
 adjacent orders would not match, because the lamp and the response change with
@@ -40,7 +46,7 @@ extracted spectra and two binary tables:
     - ``SPEC``: ``WAVE`` (vacuum, observatory frame, Angstroms); ``FLUX`` and
       ``SIGMA`` (electrons per second per Angstrom per pixel along the slit);
       ``BKG`` (the background that was subtracted, in the units of ``FLUX``; add
-      it to undo the subtraction); ``NORDER`` (number of orders averaged);
+      it to undo the subtraction; 0 for ESI); ``NORDER`` (number of orders averaged);
       ``INTERP`` (True where a single empty bin was filled from its
       neighbors); ``SIGNAL`` (True where the Maui Wowie signal is masked); and
       ``MASK``.
@@ -54,14 +60,18 @@ extracted spectra and two binary tables:
       background and its error in electrons per second per pixel (``BKG``,
       ``BKG_ERR``); whether the background was measured next to the order
       (``BKG_LOCAL``); and the ratio of the stitched sky to that of the next
-      order to the red in their overlap, with its error (``JOIN``,
+      order to the red where both are used, with its error (``JOIN``,
       ``JOIN_ERR``; both 0 if there is no overlap or if either is negative).
 
-Run :mod:`maui_wowie.sky_model.signal_mask` first.
+Files with a column ``NEBULAR`` (True where lines of a nebula around the target
+are masked) keep it.
+
+Run :mod:`maui_wowie.sky_model.signal_mask` (HIRES) or
+:mod:`maui_wowie.sky_model.excess` (ESI) first.
 
 Usage::
 
-    conda run -n pypeit14 python -m maui_wowie.sky_model.stitch
+    conda run -n pypeit14 python -m maui_wowie.sky_model.stitch --spectrograph keck_esi
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -78,7 +88,9 @@ from scipy.ndimage import maximum_filter, median_filter
 from pypeit.flatfield import FlatImages
 from pypeit.spec2dobj import AllSpec2DObj
 
-from maui_wowie.sky_model.extract import find_exposures, koa_id, order_wavelengths
+from maui_wowie.sky_model.extract import (
+    find_exposures, koa_id, order_wavelengths, PRODUCTS, SPECTROGRAPHS
+)
 
 
 def get_parser():
@@ -91,19 +103,20 @@ def get_parser():
         The parser.
     """
     data = Path('/Users/xavier/Astronomy/data/MauiWowie')
-    redux = Path('/Users/xavier/Projects/PypeIt/PypeIt-development-suite/REDUX_OUT')
-    parser = argparse.ArgumentParser(description='Stitch the orders of the HIRES sky spectra.')
+    parser = argparse.ArgumentParser(description='Stitch the orders of the sky spectra.')
     parser.add_argument(
-        '--indir', type=Path, default=data / 'sky_model' / 'keck_hires' / 'exposures',
-        help='Folder with the extracted sky spectra.'
+        '--spectrograph', choices=sorted(SPECTROGRAPHS), default='keck_hires',
+        help='Spectrograph to stitch.'
     )
     parser.add_argument(
-        '--redux', type=Path, nargs='+',
-        default=[
-            data / 'sky_model' / 'REDUX_EXTRA' / 'keck_hires', redux / 'keck_hires',
-            redux / 'keck_hires_orig'
-        ],
-        help='Folders with the reduced setups, in order of preference.'
+        '--indir', type=Path, default=None,
+        help='Folder with the extracted sky spectra.  Default is <spectrograph>/exposures in '
+             'the products folder.'
+    )
+    parser.add_argument(
+        '--redux', type=Path, nargs='+', default=None,
+        help='Folders with the reduced setups, in order of preference.  Default depends on the '
+             'spectrograph.'
     )
     parser.add_argument(
         '--reference', type=Path,
@@ -124,8 +137,8 @@ def get_parser():
     )
     parser.add_argument('--nproc', type=int, default=8, help='Number of parallel processes.')
     parser.add_argument(
-        '--outdir', type=Path, default=data / 'sky_model' / 'keck_hires' / 'stitched',
-        help='Output folder.'
+        '--outdir', type=Path, default=None,
+        help='Output folder.  Default is <spectrograph>/stitched in the products folder.'
     )
     return parser
 
@@ -427,7 +440,8 @@ def fill_single(part):
     indx = np.flatnonzero(filled)
     for key in ['SKY', 'SIGMA']:
         part[key][indx] = (part[key][indx-1] + part[key][indx+1]) / 2
-    part['SIGNAL'][indx] = part['SIGNAL'][indx-1] | part['SIGNAL'][indx+1]
+    for key in [name for name in ['SIGNAL', 'NEBULAR'] if name in part.colnames]:
+        part[key][indx] = part[key][indx-1] | part[key][indx+1]
     part['MASK'][indx] = 0
     return filled
 
@@ -464,7 +478,9 @@ def join_ratio(first, second, nmin=30):
     return float(a / b), float(a / b * np.hypot(da / a, db / b))
 
 
-def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05):
+def stitch_exposure(
+    path, spec2d_file, wave_range, trim, outdir, settings, min_blaze=0.05
+):
     """
     Stitch the orders of one exposure and write the spectrum to disk.
 
@@ -480,6 +496,9 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
         Fraction of the order to trim at each end.
     outdir : :class:`pathlib.Path`
         Output folder.
+    settings : :obj:`dict`
+        Settings of the spectrograph; see
+        :data:`~maui_wowie.sky_model.extract.SPECTROGRAPHS`.
     min_blaze : :obj:`float`, optional
         Do not use bins with a lower blaze.
 
@@ -502,14 +521,18 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
     image = load_flat(spec2d_file.parents[1])
     blaze, rms, used = measure_blaze(spec2d, image, orders, np.array(orders['SHIFT']))
     exptime = float(fits.getheader(spec2d_file, 0)['EXPTIME'])
-    column, level, level_error = measure_background(spec2d, exptime)
+    if settings['background']:
+        column, level, level_error = measure_background(spec2d, exptime)
 
     # Sums over the orders: first the trimmed orders, then their outer parts
     step = header['WAVESTEP']
     nwave = int(np.floor((wave_range[1] - wave_range[0]) / step + 1e-6))
     weight, total = np.zeros((2, nwave)), np.zeros((2, nwave))
     number = np.zeros((2, nwave), dtype=np.int16)
-    signal = np.zeros((2, nwave), dtype=bool)
+    masks = {
+        name: np.zeros((2, nwave), dtype=bool) for name in ['SIGNAL', 'NEBULAR']
+        if name in spec.colnames
+    }
     interp = np.zeros((2, nwave), dtype=bool)
     pedestal = np.zeros((2, nwave))
     good_bins, limits, lowest, backgrounds = [], [], [], []
@@ -523,12 +546,15 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
         # wavelength range
         length = blaze_wave[-1] - blaze_wave[0]
         low, high = blaze_wave[0] + trim * length, blaze_wave[-1] - trim * length
-        inside = (wave >= low) & (wave <= high)
+        inside = (wave >= low) & (wave <= high) & (factor > settings['min_blaze'])
         good = np.array(part['MASK'] == 0) & (factor > min_blaze) & (part['SIGMA'] > 0)
         norm = np.maximum(factor, min_blaze) * np.array(part['DISP'])
-        values, near, local = order_background(spec2d, info['ORDER'], column, level)
-        values = np.interp(wave, blaze_wave, values)
-        backgrounds.append((np.mean(values), np.amax(level_error[near]), local))
+        values = np.zeros(wave.size)
+        backgrounds.append((0., 0., False))
+        if settings['background']:
+            values, near, local = order_background(spec2d, info['ORDER'], column, level)
+            values = np.interp(wave, blaze_wave, values)
+            backgrounds[-1] = np.mean(values), np.amax(level_error[near]), local
         flux = (np.array(part['SKY'], dtype=float) - values) / norm
         # SIGMA of the original detector is too large; use the actual scatter
         sigma = np.array(part['SIGMA'], dtype=float) * info['CHI'] / norm
@@ -538,9 +564,11 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
             total[i,bins] += flux[use] / sigma[use]**2
             pedestal[i,bins] += (values / norm)[use] / sigma[use]**2
             number[i,bins] += 1
-            signal[i,bins] |= np.array(part['SIGNAL'])[use]
+            for name, array in masks.items():
+                array[i,bins] |= np.array(part[name])[use]
             interp[i,bins] |= filled[use]
-        good_bins.append((indx[good], flux[good], sigma[good]))
+        used_bins = good & (factor > settings['min_blaze'])
+        good_bins.append((indx[used_bins], flux[used_bins], sigma[used_bins]))
         limits.append((low, high))
         measured = factor[inside & (factor > 0)]
         lowest.append(np.amin(measured) if len(measured) > 0 else 0.)
@@ -571,11 +599,13 @@ def stitch_exposure(path, spec2d_file, wave_range, trim, outdir, min_blaze=0.05)
         'WAVE': wave_range[0] + step * (bins + 0.5), 'FLUX': flux.astype(np.float32),
         'SIGMA': sigma.astype(np.float32), 'BKG': pedestal.astype(np.float32),
         'NORDER': norder, 'INTERP': interp[layer,bins],
-        'SIGNAL': signal[layer,bins], 'MASK': mask
+        **{name: array[layer,bins] for name, array in masks.items()}, 'MASK': mask
     })
     table['WAVE'].unit = 'Angstrom'
     header['SKYUNIT'] = 'electron / (s Angstrom pixel)', 'Pixels along the slit'
     header['TRIM'] = trim, 'Fraction of each order trimmed at both ends'
+    header['MINBLAZE'] = settings['min_blaze'], 'Lowest blaze used where orders overlap'
+    header['BKGSUB'] = settings['background'], 'Light between the orders subtracted'
     outfile = outdir / path.name
     fits.HDUList([
         fits.PrimaryHDU(header=header), fits.BinTableHDU(table, name='SPEC'),
@@ -593,19 +623,29 @@ def main(args):
     args : :class:`argparse.Namespace`
         Parsed command-line arguments; see :func:`get_parser`.
     """
-    files = sorted(args.indir.glob('sky_*.fits'))
+    settings = SPECTROGRAPHS[args.spectrograph]
+    indir, outdir = args.indir, args.outdir
+    if indir is None:
+        indir = PRODUCTS / args.spectrograph / 'exposures'
+    if outdir is None:
+        outdir = PRODUCTS / args.spectrograph / 'stitched'
+    files = sorted(indir.glob('sky_*.fits'))
     if len(files) == 0:
-        raise FileNotFoundError(f'No sky spectra in {args.indir}.')
-    sources = sorted((args.reference / 'Science').glob('spec2d_*.fits'))
+        raise FileNotFoundError(f'No sky spectra in {indir}.')
+    sources = []
+    if args.spectrograph == 'keck_hires':
+        sources = sorted((args.reference / 'Science').glob('spec2d_*.fits'))
     sources += find_exposures(
-        args.redux, args.inventory, spectrographs=('keck_hires', 'keck_hires_orig')
+        settings['redux'] if args.redux is None else args.redux, args.inventory,
+        spectrographs=settings['names']
     )
     sources = {koa_id(path): path for path in sources}
     spec2d_files = [sources[path.stem.split('_')[1]] for path in files]
 
-    args.outdir.mkdir(parents=True, exist_ok=True)
+    outdir.mkdir(parents=True, exist_ok=True)
     func = partial(
-        stitch_exposure, wave_range=args.wave_range, trim=args.trim, outdir=args.outdir
+        stitch_exposure, wave_range=args.wave_range, trim=args.trim, outdir=outdir,
+        settings=settings
     )
     with ProcessPoolExecutor(max_workers=args.nproc) as pool:
         for outfile, orders, mask in pool.map(func, files, spec2d_files):
@@ -617,7 +657,7 @@ def main(args):
                 f'{outfile.stem[4:]}: {len(orders)} orders, {np.mean(mask == 0):.0%} covered, '
                 f'{np.mean(mask == 2):.0%} from the outer parts, {text}'
             )
-    print(f'Wrote {len(files)} files to {args.outdir}')
+    print(f'Wrote {len(files)} files to {outdir}')
 
 
 if __name__ == '__main__':

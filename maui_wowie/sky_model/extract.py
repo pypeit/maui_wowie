@@ -1,5 +1,5 @@
 r"""
-Extract the sky spectra of Keck/HIRES exposures reduced with PypeIt.
+Extract the sky spectra of Keck/HIRES and Keck/ESI exposures reduced with PypeIt.
 
 For every exposure and every echelle order that reaches into the wavelength
 range, the pixels of the slit that are good and away from the object are binned
@@ -33,14 +33,15 @@ There is one FITS file per exposure, with two binary tables:
 The bins of all orders are on one grid, so that orders can be combined without
 interpolation.  The metadata of the exposure are in the primary header.
 
-The functions that are shared with the other HIRES scripts are also here.
+The functions that are shared with the other scripts are also here, and the
+settings that depend on the spectrograph; see :data:`SPECTROGRAPHS`.
 
 Run :mod:`maui_wowie.sky_model.inventory` and
 :mod:`maui_wowie.sky_model.run_devsuite` first.
 
 Usage::
 
-    conda run -n pypeit14 python -m maui_wowie.sky_model.extract
+    conda run -n pypeit14 python -m maui_wowie.sky_model.extract --spectrograph keck_esi
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -57,6 +58,54 @@ from scipy.signal import find_peaks
 
 from pypeit.spec2dobj import AllSpec2DObj
 
+#: Resolving power of the Paranal atlas, from the width of its airglow lines.
+ATLAS_POWER = 37000.
+
+#: Where the products and the PypeIt reductions are
+PRODUCTS = Path('/Users/xavier/Astronomy/data/MauiWowie/sky_model')
+REDUX_OUT = Path('/Users/xavier/Projects/PypeIt/PypeIt-development-suite/REDUX_OUT')
+
+#: Settings that depend on the spectrograph:
+#:
+#:     - ``names``: names in the inventory; the detector of HIRES before 2004 is
+#:       ``keck_hires_orig``.
+#:     - ``redux``: folders with the reduced setups, in order of preference.  An
+#:       exposure found in more than one folder is read from the first.
+#:     - ``exclude``: exposures to leave out.  For ESI, those of WR 104 and
+#:       WR 125, which have light of the star in the sky.
+#:     - ``step``: width of the wavelength bins (Angstroms).  If None, the median
+#:       size of a pixel of the exposure.
+#:     - ``continuum``: width of the running median for the continuum
+#:       (Angstroms).
+#:     - ``resolved``: whether the airglow lines are at least as narrow as in the
+#:       Paranal atlas.  If not, the atlas is smoothed to the resolution of the
+#:       exposure.
+#:     - ``max_error``, ``min_offset``: see :func:`choose_shifts`.
+#:     - ``background``: whether to subtract the light between the orders before
+#:       the orders are stitched.  For ESI, PypeIt already subtracts a model of
+#:       the scattered light, and what is left between the orders is several times
+#:       brighter than what is left in them.
+#:     - ``min_blaze``: use an order only where its blaze is above this fraction of
+#:       the peak, if another order covers the wavelength.  The orders of ESI
+#:       overlap so much that nothing is lost.
+SPECTROGRAPHS = {
+    'keck_hires': {
+        'names': ('keck_hires', 'keck_hires_orig'),
+        'redux': [
+            PRODUCTS / 'REDUX_EXTRA' / 'keck_hires', REDUX_OUT / 'keck_hires',
+            REDUX_OUT / 'keck_hires_orig'
+        ],
+        'exclude': (), 'step': None, 'continuum': 12., 'resolved': True, 'max_error': 0.01,
+        'min_offset': 0.01, 'background': True, 'min_blaze': 0.
+    },
+    'keck_esi': {
+        'names': ('keck_esi',), 'redux': [REDUX_OUT / 'keck_esi'],
+        'exclude': ('ES.20210605.44946', 'ES.20210605.49525'), 'step': 0.25, 'continuum': 40.,
+        'resolved': False, 'max_error': 0.04, 'min_offset': 0.03, 'background': False,
+        'min_blaze': 0.35
+    }
+}
+
 
 def get_parser():
     """
@@ -70,26 +119,25 @@ def get_parser():
     data = Path('/Users/xavier/Astronomy/data/MauiWowie')
     pypeit = Path('/Users/xavier/Projects/PypeIt')
     parser = argparse.ArgumentParser(
-        description='Extract the sky spectra of HIRES exposures reduced with PypeIt.'
+        description='Extract the sky spectra of exposures reduced with PypeIt.'
+    )
+    parser.add_argument(
+        '--spectrograph', choices=sorted(SPECTROGRAPHS), default='keck_hires',
+        help='Spectrograph to extract.'
     )
     parser.add_argument(
         '-s', '--setups', type=str, nargs='+', default=['all'],
         help='Setups to extract, given by the start of the folder names, or "all".'
     )
     parser.add_argument(
-        '--redux', type=Path, nargs='+',
-        default=[
-            data / 'sky_model' / 'REDUX_EXTRA' / 'keck_hires',
-            pypeit / 'PypeIt-development-suite' / 'REDUX_OUT' / 'keck_hires',
-            pypeit / 'PypeIt-development-suite' / 'REDUX_OUT' / 'keck_hires_orig'
-        ],
+        '--redux', type=Path, nargs='+', default=None,
         help='Folders with the reduced setups.  An exposure found in more than one folder is '
-             'read from the first.'
+             'read from the first.  Default depends on the spectrograph.'
     )
     parser.add_argument(
         '--reference', type=Path,
         default=data / 'HIRES' / '1997-05-09_Q1645+5520' / 'keck_hires_orig_A',
-        help='PypeIt reduction folder of the night in which the signal was first seen.'
+        help='PypeIt reduction folder of the night in which the signal was first seen (HIRES).'
     )
     parser.add_argument(
         '--inventory', type=Path, default=data / 'sky_model' / 'devsuite_inventory.ecsv',
@@ -106,13 +154,13 @@ def get_parser():
     )
     parser.add_argument(
         '--step', type=float, default=None,
-        help='Width of the wavelength bins (Angstroms).  Default is the median pixel size of '
-             'the exposure, to the nearest 0.01.'
+        help='Width of the wavelength bins (Angstroms).  Default is 0.25 for ESI, and for HIRES '
+             'the median pixel size of the exposure, to the nearest 0.01.'
     )
     parser.add_argument('--nproc', type=int, default=8, help='Number of parallel processes.')
     parser.add_argument(
-        '--outdir', type=Path, default=data / 'sky_model' / 'keck_hires' / 'exposures',
-        help='Output folder.'
+        '--outdir', type=Path, default=None,
+        help='Output folder.  Default is <spectrograph>/exposures in the products folder.'
     )
     return parser
 
@@ -134,7 +182,7 @@ def koa_id(path):
     return path.name.split('_')[1].split('-')[0]
 
 
-def find_exposures(redux, inventory, spectrographs=('keck_hires',)):
+def find_exposures(redux, inventory, spectrographs=('keck_hires',), exclude=()):
     """
     Find the ``spec2d`` files of the science exposures.
 
@@ -147,6 +195,8 @@ def find_exposures(redux, inventory, spectrographs=('keck_hires',)):
     spectrographs : :obj:`tuple` of :obj:`str`, optional
         Names of the spectrographs in the inventory; the detector of HIRES
         before 2004 is ``keck_hires_orig``.
+    exclude : :obj:`tuple` of :obj:`str`, optional
+        KOA identifiers of the exposures to leave out.
 
     Returns
     -------
@@ -164,7 +214,7 @@ def find_exposures(redux, inventory, spectrographs=('keck_hires',)):
     for root in redux:
         for path in sorted(root.glob('*/Science/spec2d_*.fits')):
             koaid = koa_id(path)
-            if koaid in science and koaid not in files:
+            if koaid in science and koaid not in files and koaid not in exclude:
                 files[koaid] = path
     return [files[key] for key in sorted(files, key=lambda k: k.split('.')[1:])]
 
@@ -247,6 +297,127 @@ def find_ghosts(wave, contrast, min_width=1., max_contrast=100., pad=0.3):
         if part.size * (wave[1] - wave[0]) > min_width and np.amax(part) < max_contrast:
             ghosts.append((wave[region[0]][0] - pad, wave[region[0]][-1] + pad))
     return ghosts
+
+
+def smooth_resample(wave, flux, sigma, good, out_wave, kernel, min_weight=0.5):
+    """
+    Smooth a spectrum with a Gaussian and sample it on another grid.
+
+    Bins that are not good are left out of the weighted mean.
+
+    Parameters
+    ----------
+    wave : :class:`numpy.ndarray`
+        Evenly spaced wavelengths.
+    flux, sigma : :class:`numpy.ndarray`
+        Spectrum and its error.
+    good : :class:`numpy.ndarray`
+        Boolean array, True for the bins to use.
+    out_wave : :class:`numpy.ndarray`
+        Wavelengths of the result.
+    kernel : :class:`numpy.ndarray`
+        Standard deviation of the Gaussian at ``out_wave`` (Angstroms).
+        Where it is below 0.4 bins, the spectrum is interpolated linearly.
+    min_weight : :obj:`float`, optional
+        Smallest fraction of the weight that has to be in good bins.
+
+    Returns
+    -------
+    out_flux, out_sigma : :class:`numpy.ndarray`
+        Spectrum and its error; 0 in the bad bins.  The error ignores that
+        neighboring bins become correlated.
+    out_good : :class:`numpy.ndarray`
+        Boolean array of the bins with data.
+    """
+    step = wave[1] - wave[0]
+    position = (out_wave - wave[0]) / step
+    nearest = np.round(position).astype(int)
+    smooth = kernel > 0.4 * step
+    half = max(int(np.ceil(4. * np.amax(kernel) / step)), 1)
+    total, norm, var, full = (np.zeros(out_wave.size) for _ in range(4))
+    for offset in range(-half, half + 1):
+        indx = nearest + offset
+        inside = (indx >= 0) & (indx < wave.size)
+        indx = np.clip(indx, 0, wave.size - 1)
+        distance = np.absolute(indx - position)
+        weight = np.where(
+            smooth, np.exp(-0.5 * (distance * step / np.maximum(kernel, 1e-6))**2),
+            np.maximum(1. - distance, 0.)
+        )
+        full += weight
+        weight = weight * (inside & good[indx])
+        total += weight * flux[indx]
+        var += weight**2 * sigma[indx]**2
+        norm += weight
+    out_good = norm > min_weight * full
+    safe = np.where(out_good, norm, 1.)
+    return (
+        np.where(out_good, total / safe, 0.), np.where(out_good, np.sqrt(var) / safe, 0.),
+        out_good
+    )
+
+
+def smooth_atlas(path, wave, power):
+    """
+    Get the Paranal atlas at the resolution of a model.
+
+    Parameters
+    ----------
+    path : :class:`pathlib.Path`
+        The atlas.
+    wave : :class:`numpy.ndarray`
+        Wavelengths of the model.
+    power : :obj:`float`
+        Resolving power of the model.
+
+    Returns
+    -------
+    flux : :class:`numpy.ndarray`
+        The atlas, without its ghosts, which are replaced by its continuum.
+    """
+    with fits.open(path) as hdu:
+        flux, atlas_wave = hdu[0].data.astype(float), hdu[1].data.astype(float)
+    fine = np.arange(wave[0] - 30., wave[-1] + 30., 0.02)
+    flux = np.interp(fine, atlas_wave, flux)
+    contrast = load_contrast(path, fine)
+    base = flux / (1. + contrast)
+    for start, end in find_ghosts(fine, contrast):
+        inside = (fine > start) & (fine < end)
+        flux[inside] = base[inside]
+    kernel = wave * np.sqrt(max(power**-2 - ATLAS_POWER**-2, 0.)) / 2.355
+    return smooth_resample(
+        fine, flux, np.zeros(fine.size), np.ones(fine.size, dtype=bool), wave, kernel
+    )[0]
+
+
+def atlas_contrast(path, wave, power=None, width=12.):
+    """
+    Load the contrast of the Paranal atlas, without its ghosts.
+
+    Parameters
+    ----------
+    path : :class:`pathlib.Path`
+        The atlas.
+    wave : :class:`numpy.ndarray`
+        Evenly spaced wavelengths at which to sample the contrast.
+    power : :obj:`float`, optional
+        Resolving power to which to smooth the atlas.  By default it is not
+        smoothed.
+    width : :obj:`float`, optional
+        Width of the running median for the continuum (Angstroms).
+
+    Returns
+    -------
+    contrast : :class:`numpy.ndarray`
+        Height above the local continuum divided by the continuum.
+    """
+    if power is not None:
+        flux = smooth_atlas(path, wave, power)
+        return flux / continuum(flux, wave[1] - wave[0], width=width) - 1.
+    contrast = load_contrast(path, wave)
+    for start, end in find_ghosts(wave, contrast):
+        contrast[(wave > start) & (wave < end)] = 0.
+    return contrast
 
 
 def fit_atlas(spec, orders, atlas_wave, contrast, exclude):
@@ -627,7 +798,7 @@ def order_wavelengths(spec2d, order):
     return wave[srt], disp[srt], float(np.median((right - left)[:,indx]))
 
 
-def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20.):
+def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20., half=0.2, width=12.):
     """
     Measure the offset of a sky spectrum from the airglow lines of Paranal.
 
@@ -650,6 +821,10 @@ def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20.):
         Largest offset considered (Angstroms).
     cap : :obj:`float`, optional
         Cap of the spectra, in units of the noise.
+    half : :obj:`float`, optional
+        Half of the window for the centroid of a line (Angstroms).
+    width : :obj:`float`, optional
+        Width of the running median for the continuum (Angstroms).
 
     Returns
     -------
@@ -662,7 +837,7 @@ def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20.):
     nline : :obj:`int`
         Number of lines used.
     """
-    base = continuum(sky, np.median(np.diff(wave)))
+    base = continuum(sky, np.median(np.diff(wave)), width=width)
     excess = sky - base
     # Scale the lines of the atlas to the exposure.  The ratio of the capped
     # signals is robust; the continuum is not a safe scale, because it can be
@@ -686,9 +861,9 @@ def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20.):
     peaks, _ = find_peaks(paranal[1], height=0.5, prominence=0.5)
     diff = []
     for line in paranal[0][peaks]:
-        near = np.absolute(wave - line - shift) < 0.2
+        near = np.absolute(wave - line - shift) < half
         # The window has to be fully covered and the line detected
-        if np.sum(near) < 0.35 / np.median(np.diff(wave)):
+        if np.sum(near) < 1.75 * half / np.median(np.diff(wave)):
             continue
         signal = np.sum(excess[near])
         if signal < 7. * np.sqrt(np.sum(sigma[near]**2)):
@@ -896,7 +1071,7 @@ def exposure_header(path, step):
     return header
 
 
-def extract_exposure(path, wave_range, paranal, outdir, step=None, nspat=24):
+def extract_exposure(path, wave_range, paranal, outdir, settings, step=None, nspat=24):
     """
     Extract the sky spectra of one exposure and write them to disk.
 
@@ -906,10 +1081,12 @@ def extract_exposure(path, wave_range, paranal, outdir, step=None, nspat=24):
         PypeIt ``spec2d`` file.
     wave_range : :obj:`list` of :obj:`float`
         Wavelength range to extract.
-    paranal : :obj:`tuple`
-        Wavelengths and contrast of the Paranal atlas.
+    paranal : :class:`pathlib.Path`
+        Paranal sky atlas.
     outdir : :class:`pathlib.Path`
         Output folder.
+    settings : :obj:`dict`
+        Settings of the spectrograph; see :data:`SPECTROGRAPHS`.
     step : :obj:`float`, optional
         Width of the wavelength bins (Angstroms).  If None, the median pixel
         size, to the nearest 0.01.
@@ -925,7 +1102,7 @@ def extract_exposure(path, wave_range, paranal, outdir, step=None, nspat=24):
         Table of the orders.
     """
     all_spec2d = AllSpec2DObj.from_fits(path, chk_version=False)
-    # HIRES has one mosaic (or one detector, before 2004)
+    # HIRES has one mosaic (or one detector, before 2004) and ESI one detector
     spec2d = all_spec2d[all_spec2d.detectors[0]]
     exptime = float(fits.getheader(path, 0)['EXPTIME'])
 
@@ -940,23 +1117,43 @@ def extract_exposure(path, wave_range, paranal, outdir, step=None, nspat=24):
     if step is None:
         step = float(np.round(np.median(sizes), 2))
 
+    # Sample the atlas a little beyond the range, for lines near the ends
+    fine = 0.01 if settings['resolved'] else 0.05
+    grid = np.arange(wave_range[0] - 20, wave_range[1] + 20, fine)
+    # Window for the centroids of the airglow lines, and the largest offset
+    half, limit = 0.2, 0.6
+    if settings['resolved']:
+        contrast = atlas_contrast(paranal, grid, width=settings['continuum'])
+    else:
+        fwhm = np.median([
+            spec2d.wavesol['measured_fwhm'][spec2d.wavesol['SpatOrderID'] == order][0] * size
+            / np.median(order_wavelengths(spec2d, order)[0])
+            for order, size in zip(numbers, sizes)
+        ])
+        contrast = atlas_contrast(paranal, grid, power=1. / fwhm, width=settings['continuum'])
+        half, limit = 6500. * fwhm, 1.
+    atlas = grid, contrast
+
     regions, limits = choose_slit([slit_profiles(spec2d, order, nspat) for order in numbers])
 
     # First pass, to measure the wavelength offsets
     specs, infos = [], []
-    for order, region, limit in zip(numbers, regions, limits):
+    for order, region, obj_limit in zip(numbers, regions, limits):
         spec, info = extract_order(spec2d, order, exptime, wave_range, step, region)
         if spec is None:
             continue
-        info['OBJ_LIMIT'] = limit
+        info['OBJ_LIMIT'] = obj_limit
         good = spec['MASK'] == 0
         info['OFFSET'], info['OFFSET_ERR'], info['OFFSET_N'] = airglow_offset(
             spec['WAVE'][good].data, spec['SKY'][good].data.astype(float),
-            spec['SIGMA'][good].data.astype(float), paranal
+            spec['SIGMA'][good].data.astype(float), atlas, limit=limit, half=half,
+            width=settings['continuum']
         )
         specs.append(spec)
         infos.append(info)
-    choose_shifts(infos)
+    choose_shifts(
+        infos, max_error=settings['max_error'], min_offset=settings['min_offset']
+    )
 
     # Second pass, for the orders to be corrected
     for i, info in enumerate(infos):
@@ -995,9 +1192,13 @@ def main(args):
     args : :class:`argparse.Namespace`
         Parsed command-line arguments; see :func:`get_parser`.
     """
-    files = sorted((args.reference / 'Science').glob('spec2d_*-Q1645+5520_*.fits'))
+    settings = SPECTROGRAPHS[args.spectrograph]
+    files = []
+    if args.spectrograph == 'keck_hires':
+        files = sorted((args.reference / 'Science').glob('spec2d_*-Q1645+5520_*.fits'))
     files += find_exposures(
-        args.redux, args.inventory, spectrographs=('keck_hires', 'keck_hires_orig')
+        settings['redux'] if args.redux is None else args.redux, args.inventory,
+        spectrographs=settings['names'], exclude=settings['exclude']
     )
     if 'all' not in args.setups:
         for setup in args.setups:
@@ -1007,17 +1208,13 @@ def main(args):
             path for path in files
             if any(path.parents[1].name.startswith(setup) for setup in args.setups)
         ]
-    # Sample the atlas a little beyond the range, for lines near the ends
-    wave = np.arange(args.wave_range[0] - 20, args.wave_range[1] + 20, 0.01)
-    contrast = load_contrast(args.paranal, wave)
-    for start, end in find_ghosts(wave, contrast):
-        contrast[(wave > start) & (wave < end)] = 0.
-    paranal = wave, contrast
-
-    args.outdir.mkdir(parents=True, exist_ok=True)
+    outdir = args.outdir
+    if outdir is None:
+        outdir = PRODUCTS / args.spectrograph / 'exposures'
+    outdir.mkdir(parents=True, exist_ok=True)
     func = partial(
-        extract_exposure, wave_range=args.wave_range, paranal=paranal, outdir=args.outdir,
-        step=args.step
+        extract_exposure, wave_range=args.wave_range, paranal=args.paranal, outdir=outdir,
+        settings=settings, step=settings['step'] if args.step is None else args.step
     )
     with ProcessPoolExecutor(max_workers=args.nproc) as pool:
         for path, (outfile, orders) in zip(files, pool.map(func, files)):
@@ -1028,7 +1225,7 @@ def main(args):
                 f'{np.sum(shifted)} shifted, sky model failed in: '
                 f'{" ".join(str(x) for x in bad)}'
             )
-    print(f'Wrote {len(files)} files to {args.outdir}')
+    print(f'Wrote {len(files)} files to {outdir}')
 
 
 if __name__ == '__main__':
