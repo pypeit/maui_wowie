@@ -23,8 +23,9 @@ Where the signal leaves too few exposures, the lines are taken from another
 source.  For HIRES, this is the Paranal atlas, wherever fewer than
 ``MIN_EXPOSURES`` exposures are left.  The exposures of ``HS1700+6416`` do not
 count for this in the combined model: they have weak bumps at 6702.9 and 6703.7
-Angstroms that neither the atlas nor Keck/ESI shows.  For Keck/ESI, it is the
-combined HIRES model at the resolution of ESI, where no exposure is left.  The
+Angstroms that neither the atlas nor Keck/ESI shows.  For Keck/ESI and
+Keck/LRIS, it is the combined HIRES model at the resolution of the exposures,
+where no exposure is left.  The
 source is scaled so that its airglow lines at 6600-6950 Angstroms match those of
 the model (``FILLSCAL`` in the header).
 
@@ -52,8 +53,9 @@ Usage::
 
     conda run -n pypeit14 python -m maui_wowie.sky_model.combine keck_hires
     conda run -n pypeit14 python -m maui_wowie.sky_model.combine keck_esi
+    conda run -n pypeit14 python -m maui_wowie.sky_model.combine keck_lris_red
 
-The ESI models need the combined HIRES model.
+The ESI and LRIS models need the combined HIRES model.
 """
 import argparse
 from pathlib import Path
@@ -100,6 +102,9 @@ ORIG_THROUGHPUT = 0.3
 #: Wavelengths of the OH lines to which the filled lines are scaled (Angstroms)
 SCALE_RANGE = (6600., 6950.)
 
+#: Range with hardly any airglow lines around the signal (Angstroms)
+QUIET_RANGE = (6610., 6820.)
+
 #: Size of an unbinned HIRES pixel along the slit (arcseconds)
 HIRES_PIXEL = 0.119
 
@@ -119,7 +124,8 @@ def get_parser():
     data = Path('/Users/xavier/Astronomy/data/MauiWowie/sky_model')
     parser = argparse.ArgumentParser(description='Combine the sky spectra into sky models.')
     parser.add_argument(
-        'spectrograph', choices=['keck_hires', 'keck_esi'], help='Spectrograph to combine.'
+        'spectrograph', choices=['keck_hires', 'keck_esi', 'keck_lris_red'],
+        help='Spectrograph to combine.'
     )
     parser.add_argument('--root', type=Path, default=data, help='Folder with the products.')
     parser.add_argument(
@@ -241,8 +247,9 @@ def load_exposure(path, width):
         The ``header``; arrays ``wave``, ``lines`` (flux above the continuum),
         ``base`` (the continuum), ``sigma``, ``mask``, ``signal`` and
         ``nebular``; and ``power``, the median resolving power from the arc
-        lines.  Bins with a nebular line are also set in ``signal``, because
-        they are treated in the same way.
+        lines.  Bins with a nebular line, or with the unknown feature of
+        LRIS, are also set in ``signal``, because they are treated in the same
+        way.
     """
     spec = Table.read(path, hdu='SPEC')
     orders = Table.read(path, hdu='ORDERS')
@@ -252,6 +259,8 @@ def load_exposure(path, width):
     if 'NEBULAR' in spec.colnames:
         nebular = np.array(spec['NEBULAR'])
         signal = signal | nebular
+    if 'UNKNOWN' in spec.colnames:
+        signal = signal | np.array(spec['UNKNOWN'])
     base = running_continuum(wave, flux, (mask == 0) & np.logical_not(signal), width)
     middle = np.array(orders['WAVEMIN'] + orders['WAVEMAX']) / 2
     known = np.array(orders['FWHM']) > 0
@@ -302,7 +311,8 @@ def line_scale(wave, lines, reference, atlas, good, scale_range=SCALE_RANGE):
 
 
 def combine(
-    exposures, groups, fill=None, atlas=None, use_base=None, uncounted=None, min_left=MIN_EXPOSURES
+    exposures, groups, fill=None, atlas=None, use_base=None, uncounted=None,
+    min_left=MIN_EXPOSURES, level_range=None, fwhm=None, local_scales=()
 ):
     """
     Combine exposures that are on the same grid.
@@ -329,6 +339,16 @@ def combine(
         looking for bins with too few exposures.
     min_left : :obj:`int`, optional
         Use ``fill`` where the signal leaves fewer exposures.
+    level_range : :obj:`tuple` of :obj:`float`, optional
+        Range with hardly any airglow lines around the signal (Angstroms).  The
+        filled lines are shifted to the level of the exposures in it.  At a
+        low resolution, the running median does not get the level right.
+    fwhm : :obj:`float`, optional
+        Resolution (Angstroms), for the width of the flags of the lamp lines.
+    local_scales : :obj:`tuple` of :obj:`tuple`, optional
+        Wavelength ranges in which to scale the filled lines to the airglow lines
+        in that range instead of those in :data:`SCALE_RANGE`, for spectra
+        whose throughput varies with wavelength.
 
     Returns
     -------
@@ -411,13 +431,27 @@ def combine(
         compare = np.any(first, axis=0) & fill['covered']
         compare &= np.logical_not(np.any(signal, axis=0))
         fill_scale = line_scale(wave, middle, fill['lines'], weight_atlas, compare)
-        filled = fill_scale * fill['lines']
+        scales = np.full(wave.size, fill_scale)
+        for span in local_scales:
+            inside = (wave > span[0]) & (wave < span[1])
+            if np.any(inside & lost):
+                scales[inside] = line_scale(
+                    wave, middle, fill['lines'], weight_atlas, compare, scale_range=span
+                )
+        filled = scales * fill['lines']
+        if level_range is not None:
+            inside = (wave > level_range[0]) & (wave < level_range[1])
+            nearby = inside & compare
+            if np.any(inside & lost) and np.sum(nearby) > 3:
+                # Linear in wavelength
+                level_fit = np.polyfit(wave[nearby] - 6700., (middle - filled)[nearby], 1)
+                filled = np.where(inside, filled + np.polyval(level_fit, wave - 6700.), filled)
         if fill['sigma'] is None:
             # The atlas has no errors
             compare &= (wave > SCALE_RANGE[0]) & (wave < SCALE_RANGE[1])
             fill_error = 1.4826 * np.median(np.absolute(middle - filled)[compare])
         else:
-            fill_error = fill_scale * fill['sigma']
+            fill_error = scales * fill['sigma']
         middle, low, high = (np.where(lost, filled, x) for x in [middle, low, high])
         error = np.where(lost, fill_error, error)
         nexp = np.where(lost, fill['nexp'], nexp)
@@ -429,6 +463,7 @@ def combine(
     few = np.sum(use, axis=0) < MIN_EXPOSURES
     flags[few & np.logical_not(missing)] |= FLAG_BITS['FEW']
     for line, half in LAMP_LINES:
+        half = half if fwhm is None else max(half, fwhm)
         flags[np.absolute(wave - line) < half] |= FLAG_BITS['LAMP']
     flags[missing] = FLAG_BITS['NODATA']
     model = {
@@ -614,7 +649,10 @@ def to_common(item, wave, power):
     return new
 
 
-def combine_setup(group, fill, area, paranal, outdir, width, min_left=MIN_EXPOSURES):
+def combine_setup(
+    group, fill, area, paranal, outdir, width, min_left=MIN_EXPOSURES, fwhm=None,
+    level_range=None, local_scales=()
+):
     """
     Make the model of one setup, at its own resolution.
 
@@ -626,7 +664,8 @@ def combine_setup(group, fill, area, paranal, outdir, width, min_left=MIN_EXPOSU
         Lines for the bins lost to the signal; see :func:`combine`.  If None,
         they are from the Paranal atlas.
     area : :obj:`float`
-        Area on the sky of a pixel along the slit (square arcseconds).
+        Area on the sky of a pixel along the slit (square arcseconds); 0 if
+        unknown.
     paranal : :class:`pathlib.Path`
         Paranal sky atlas.
     outdir : :class:`pathlib.Path`
@@ -635,29 +674,46 @@ def combine_setup(group, fill, area, paranal, outdir, width, min_left=MIN_EXPOSU
         Width of the running median for the continuum (Angstroms).
     min_left : :obj:`int`, optional
         Use ``fill`` where the signal leaves fewer exposures.
+    fwhm : :obj:`float`, optional
+        Resolution (Angstroms), if it is the same at all wavelengths.  By default,
+        the resolving power is, and it is that of the first exposure.
+    level_range, local_scales : :obj:`tuple`, optional
+        See :func:`combine`.
     """
     header, wave, power = group[0]['header'], group[0]['wave'], group[0]['power']
+    atlas_power, source = power, 'from the arc lines'
+    if fwhm is not None:
+        power, atlas_power, source = 6700. / fwhm, wave / fwhm, 'at 6700 A, from the airglow'
     setup = header['SETUP']
     if any(item['wave'].size != wave.size for item in group):
         raise ValueError(f'The exposures of {setup} are not on the same grid.')
-    atlas = smooth_atlas(paranal, wave, power)
+    atlas = smooth_atlas(paranal, wave, atlas_power)
     if fill is None:
         fill = atlas_source(atlas, wave, width)
-    model = combine(group, [setup] * len(group), fill=fill, atlas=atlas, min_left=min_left)
+    model = combine(
+        group, [setup] * len(group), fill=fill, atlas=atlas, min_left=min_left,
+        level_range=level_range, fwhm=fwhm, local_scales=local_scales
+    )
     model['PARANAL'] = atlas
+    # Only the multi-slit spectrographs have these
+    extra = {
+        key: (header[key], header.comments[key])
+        for key in ['DISPNAME', 'CENWAVE', 'DICHROIC', 'SLITWID', 'NSLIT'] if key in header
+    }
     write_model(
         outdir / f'sky_model_{setup}.fits', model, group, {
-            'INSTRUME': header['INSTRUME'], 'SETUP': setup, 'DECKER': header['DECKER'],
+            'INSTRUME': header['INSTRUME'], 'SETUP': setup, 'DECKER': header['DECKER'], **extra,
+            'BINNING': (header['BINNING'], 'Spectral, spatial'),
             'FLUXUNIT': ('electron / (s Angstrom pixel)', 'Pixels along the slit'),
-            'PIXAREA': (round(area, 4), 'Area of a pixel along the slit, arcsec2'),
-            'RESOLVE': (round(power), 'Resolving power, from the arc lines'),
+            'PIXAREA': (round(area, 4), 'Area of a pixel along the slit, arcsec2; 0=unknown'),
+            'RESOLVE': (round(power), f'Resolving power, {source}'),
             'FWHM6700': (round(6700. / power, 3), 'Resolution at 6700 Angstroms')
         }
     )
     report(setup, model)
 
 
-def convolved_lines(path, wave, power, width):
+def convolved_lines(path, wave, power, width, use=None):
     """
     Get the lines of the combined HIRES model at a lower resolution.
 
@@ -667,10 +723,13 @@ def convolved_lines(path, wave, power, width):
         The combined HIRES model.
     wave : :class:`numpy.ndarray`
         Evenly spaced wavelengths of the result.
-    power : :obj:`float`
-        Resolving power of the result.
+    power : :obj:`float`, :class:`numpy.ndarray`
+        Resolving power of the result; an array if it depends on the wavelength.
     width : :obj:`float`
         Width of the running median for the continuum (Angstroms).
+    use : :class:`numpy.ndarray`, optional
+        Boolean array, True for the bins from which to measure the continuum.
+        By default, all.
 
     Returns
     -------
@@ -690,7 +749,7 @@ def convolved_lines(path, wave, power, width):
         covered = hdu['FLAGS'].data != FLAG_BITS['NODATA']
         kernel = wave * np.sqrt(power**-2 - hdu[0].header['RESOLVE']**-2) / 2.355
     lines, sigma, good = smooth_resample(fine, lines, sigma, covered, wave, kernel)
-    lines -= running_continuum(wave, lines, good, width)
+    lines -= running_continuum(wave, lines, good if use is None else good & use, width)
     nearest = np.clip(np.searchsorted(fine, wave), 0, fine.size - 1)
     return {
         'lines': np.where(good, lines, 0.), 'sigma': sigma, 'covered': good,
@@ -781,6 +840,50 @@ def combine_esi(args):
         combine_setup(group, fill, area, args.paranal, outdir, width, min_left=1)
 
 
+def combine_lris(args):
+    """
+    Make the LRIS models, one per setup.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        Parsed command-line arguments; see :func:`get_parser`.
+    """
+    folder = args.root / 'keck_lris_red'
+    files = sorted((folder / 'stitched').glob('sky_*.fits'))
+    if len(files) == 0:
+        raise FileNotFoundError(f'No spectra in {folder}.')
+    headers = [fits.getheader(path, 0) for path in files]
+    outdir = folder / 'models'
+    outdir.mkdir(exist_ok=True)
+    names = np.array([header['SETUP'] for header in headers])
+    for setup in np.unique(names):
+        member = np.flatnonzero(names == setup)
+        # The same width for all exposures of a setup
+        width = float(np.median([headers[i]['CONTWID'] for i in member]))
+        fwhm = float(np.median([headers[i]['FWHM'] for i in member]))
+        group = [load_exposure(files[i], width) for i in member]
+        # The continuum of the source is measured outside of the signal, like
+        # that of the exposures.  At this resolution the signal is as wide as
+        # the running median, and the blended OH lines raise it.
+        clean = np.logical_not(np.any([item['signal'] for item in group], axis=0))
+        wave = group[0]['wave']
+        fill = convolved_lines(
+            args.root / 'keck_hires' / 'models' / 'sky_model_combined.fits', wave, wave / fwhm,
+            width, use=clean & np.any([item['mask'] == 0 for item in group], axis=0)
+        )
+        area = group[0]['header']['SLITWID'] * group[0]['header']['PIXSIZE']
+        local_scales = [(6480., QUIET_RANGE[0])]
+        if group[0]['header']['DICHROIC'] == '680':
+            # The throughput drops steeply below 6800 A, so that the bright lines
+            # above it do not give the scale of the lines near the signal
+            local_scales.append((6600., QUIET_RANGE[1]))
+        combine_setup(
+            group, fill, area, args.paranal, outdir, width, min_left=1, fwhm=fwhm,
+            level_range=QUIET_RANGE, local_scales=local_scales
+        )
+
+
 def main(args):
     """
     Make the models.
@@ -792,8 +895,10 @@ def main(args):
     """
     if args.spectrograph == 'keck_hires':
         combine_hires(args)
-    else:
+    elif args.spectrograph == 'keck_esi':
         combine_esi(args)
+    else:
+        combine_lris(args)
 
 
 if __name__ == '__main__':

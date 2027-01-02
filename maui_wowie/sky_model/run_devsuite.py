@@ -8,7 +8,14 @@ suite.  The PypeIt files of the development suite leave out some of the long
 science exposures.  With ``--extra``, the setups with such exposures are
 instead reduced directly with ``run_pypeit``, using a copy of the
 development-suite PypeIt file with the missing exposures added.  Those
-reductions are written to a separate folder.
+reductions are written to a separate folder.  Setups that subtract one exposure
+from another (``bkg_id``) have no sky left; ``--extra`` also reduces these, without
+the subtraction.
+
+For Keck/LRIS, the setups that cannot reach the wavelengths of interest are
+skipped, judging from the grating and the central wavelength; see
+:func:`bluest_wavelength`.  For Keck/LRIS and Keck/DEIMOS, the wavelength range
+of every slit is written to a second table.
 
 The exposures are taken from the inventory; run
 :mod:`maui_wowie.sky_model.inventory` first.
@@ -28,14 +35,29 @@ import sys
 import time
 
 from astropy.table import Table
+from astropy.time import Time
 import numpy as np
 
 from pypeit.inputfiles import PypeItFile
 from pypeit.metadata import PypeItMetaData
+from pypeit.spec2dobj import AllSpec2DObj
 from pypeit.specobjs import SpecObjs
 from pypeit.spectrographs.util import load_spectrograph
 
 from maui_wowie.sky_model.inventory import standard_frames
+
+#: Dispersion of the gratings of LRIS red with the 15 micron pixels of the
+#: current detectors (Angstroms per unbinned pixel), by grooves per mm.
+LRIS_DISPERSION = {
+    '150': 3.0, '300': 1.59, '400': 1.16, '600': 0.80, '831': 0.58, '900': 0.53, '1200': 0.40
+}
+
+#: Largest distance of a slit from the center of an LRIS mask, along the
+#: dispersion (arcseconds).
+LRIS_MASK_OFFSET = 180.
+
+#: Uncertainty of the predicted wavelength limit of a long slit (Angstroms)
+LRIS_MARGIN = 100.
 
 
 def get_parser():
@@ -62,7 +84,8 @@ def get_parser():
     parser.add_argument(
         '--extra', default=False, action='store_true',
         help='Reduce the setups that have long science exposures missing from the '
-             'development-suite PypeIt files, with those exposures added.'
+             'development-suite PypeIt files, with those exposures added, and those that '
+             'subtract one exposure from another, without the subtraction.'
     )
     parser.add_argument(
         '--report_only', default=False, action='store_true',
@@ -118,6 +141,36 @@ def select_science(table, spectrograph, min_exptime):
     if spectrograph.startswith('keck_hires'):
         keep &= np.array(table['dispname']) != 'UV'
     return table[keep]
+
+
+def bluest_wavelength(row):
+    """
+    Estimate the shortest wavelength that an LRIS red exposure can reach.
+
+    Parameters
+    ----------
+    row : :class:`astropy.table.Row`
+        The row of the exposure in the inventory.
+
+    Returns
+    -------
+    wave : :obj:`float`
+        Wavelength at the blue end of the detector (Angstroms).  For a long
+        slit, it is lowered by :data:`LRIS_MARGIN`.  For a multi-slit mask, it
+        is for a slit at the edge of the mask, because the mask design is not
+        in the inventory.  It is 0 if the central wavelength is unknown.
+    """
+    if np.ma.is_masked(row['cenwave']):
+        return 0.
+    dispersion = LRIS_DISPERSION[str(row['dispname']).split('/')[0]]
+    npix, scale = 4096, 0.135
+    if row['spectrograph'] == 'keck_lris_red_orig':
+        # The original detector has 24 micron pixels
+        npix, scale, dispersion = 2048, 0.211, dispersion * 24. / 15.
+    blue = float(row['cenwave']) - npix / 2 * dispersion
+    if str(row['decker']).startswith('long_'):
+        return blue - LRIS_MARGIN
+    return blue - LRIS_MASK_OFFSET / scale * dispersion
 
 
 def template_file(devsuite, spectrograph, setup):
@@ -189,6 +242,9 @@ def build_row(raw_file, spectrograph, columns, template):
     for column, default in zip(columns, template):
         if column == 'frametype':
             values.append('science')
+        elif column == 'date':
+            # Not PypeIt metadata
+            values.append(Time(float(frame['mjd']), format='mjd').isot[:19])
         elif column in frame.colnames:
             values.append(str(frame[column]))
         else:
@@ -211,7 +267,9 @@ def same_configuration(row, template, columns, config_keys):
         Names of the columns.
     config_keys : :obj:`list`
         Metadata that define a configuration of the spectrograph.  Those that
-        are not in ``columns`` are ignored.
+        are not in ``columns`` are ignored, as is the central wavelength if it
+        is missing from a header (PypeIt then sets it to 0.1); the angle of the
+        grating is compared as well.
 
     Returns
     -------
@@ -230,6 +288,8 @@ def same_configuration(row, template, columns, config_keys):
             if a != b:
                 return False
             continue
+        if key == 'cenwave' and min(a, b) < 1.:
+            continue
         if abs(a - b) > max(0.01, 1e-3 * abs(b)):
             return False
     return True
@@ -243,7 +303,8 @@ def write_extra_file(template, rawdir, spectrograph, filenames, pypeit_file):
     are not listed are added at the end of the data block.  The rest of the
     file, including the reduction parameters, is unchanged.  Frames with a
     configuration that differs from that of the science frames already in the
-    file are not added.
+    file are not added.  If the file subtracts one exposure from another, each
+    science frame is instead reduced by itself.
 
     Parameters
     ----------
@@ -256,12 +317,12 @@ def write_extra_file(template, rawdir, spectrograph, filenames, pypeit_file):
     filenames : :obj:`list`
         Names of the raw frames to add.
     pypeit_file : :class:`pathlib.Path`
-        The file to write.  It is only written if a frame is added.
+        The file to write.  It is only written if it differs from the original.
 
     Returns
     -------
-    nadded : :obj:`int`
-        Number of frames added.
+    nchanged : :obj:`int`
+        Number of frames added, and of those no longer subtracted from.
     """
     lines = template.read_text().splitlines()
     stripped = [line.strip() for line in lines]
@@ -291,27 +352,45 @@ def write_extra_file(template, rawdir, spectrograph, filenames, pypeit_file):
 
     config_keys = load_spectrograph(spectrograph).configuration_keys()
     edge = '|' if stripped[header].startswith('|') else ''
-    new, nadded = [], 0
+    new, nchanged = [], 0
     for filename in filenames:
         # Build the row from the header, whether or not the frame is listed
         row = build_row(rawdir / filename, spectrograph, columns, template_row)
         if not same_configuration(row, template_row, columns, config_keys):
             print(f'Not adding {filename}: its configuration differs from that of the setup.')
             continue
-        nadded += 1
-        listed = [i for i in rows if rows[i][ifile] == filename]
+        nchanged += 1
+        # There may be a remark before the name, e.g., "#badframe LR.2005..."
+        listed = [i for i in rows if rows[i][ifile].split()[-1:] == [filename]]
         if len(listed) > 0:
-            # Restore the line that is commented out
-            lines[listed[0]] = lines[listed[0]].strip().lstrip('# ')
+            # Restore the line that is commented out, without the remark
+            line = lines[listed[0]]
+            remark = line[:line.index(filename)].strip('#| ')
+            if remark != '':
+                print(f'{filename} is marked in {template.name}: {remark}')
+            lines[listed[0]] = edge + line[line.index(filename):]
         else:
             new.append(edge + ' | '.join(row) + edge)
-    if nadded == 0:
+    # Turn off the subtraction of other exposures
+    if 'bkg_id' in columns:
+        ids = [columns.index(key) for key in ['comb_id', 'bkg_id'] if key in columns]
+        for i, row in rows.items():
+            if (
+                stripped[i].startswith('#') or 'science' not in row[itype].split(',')
+                or int(row[columns.index('bkg_id')]) < 0
+            ):
+                continue
+            for j in ids:
+                row[j] = '-1'
+            lines[i] = edge + ' | '.join(row) + edge
+            nchanged += 1
+    if nchanged == 0:
         return 0
     last = max(rows)
     lines[last+1:last+1] = new
     pypeit_file.parent.mkdir(parents=True, exist_ok=True)
     pypeit_file.write_text('\n'.join(lines) + '\n')
-    return nadded
+    return nchanged
 
 
 def clear_spec1d(rdxdir):
@@ -476,6 +555,49 @@ def report_setup(rdxdir, pypeit_file, wave_range):
     }
 
 
+def report_slits(setup, rdxdir, pypeit_file):
+    """
+    Collect the wavelength range of every slit of the science frames.
+
+    Parameters
+    ----------
+    setup : :obj:`str`
+        Name of the setup.
+    rdxdir : :class:`pathlib.Path`
+        Folder with the reduction.
+    pypeit_file : :class:`pathlib.Path`
+        The PypeIt file that was reduced.
+
+    Returns
+    -------
+    rows : :obj:`list` of :obj:`dict`
+        One row per exposure, detector and slit: the PypeIt number of the slit
+        (``spat_id``); its width in pixels; the wavelength limits (Angstroms),
+        which are None if there is no wavelength solution; and the names of the
+        flags of the slit.
+    """
+    rows = []
+    for stem in science_stems(pypeit_file):
+        for path in sorted((rdxdir / 'Science').glob(f'spec2d_{stem}-*.fits')):
+            spec2d = AllSpec2DObj.from_fits(str(path), chk_version=False)
+            for det in spec2d.detectors:
+                slits, wave = spec2d[det].slits, spec2d[det].waveimg
+                left, right, mask = slits.select_edges()
+                # Flexure is not included, because it is small compared to a slit
+                image = slits.slit_img(pad=0)
+                for i, spat_id in enumerate(slits.spat_id):
+                    good = wave[(image == spat_id) & (wave > 1.)]
+                    flags = slits.bitmask.flagged_bits(mask[i])
+                    rows.append({
+                        'setup': setup, 'exposure': stem, 'det': det, 'slit': int(spat_id),
+                        'width': round(float(np.median(right[:,i] - left[:,i])), 1),
+                        'wave_min': None if good.size == 0 else round(float(good.min()), 1),
+                        'wave_max': None if good.size == 0 else round(float(good.max()), 1),
+                        'flags': ','.join(flags)
+                    })
+    return rows
+
+
 def main(args):
     """
     Run the reductions and write the report.
@@ -488,10 +610,17 @@ def main(args):
     devsuite, outdir = Path(args.devsuite), Path(args.outdir)
     table = Table.read(outdir / 'devsuite_inventory.ecsv')
     science = select_science(table, args.spectrograph, args.min_exptime)
-    setups = (
-        list(dict.fromkeys(str(s) for s in science['setup'])) if args.setups is None
-        else args.setups
-    )
+    setups = args.setups
+    if setups is None:
+        setups = list(dict.fromkeys(str(s) for s in science['setup']))
+        if args.spectrograph.startswith('keck_lris_red'):
+            for setup in list(setups):
+                blue = min(
+                    bluest_wavelength(row) for row in science[science['setup'] == setup]
+                )
+                if blue > args.wave_range[1]:
+                    print(f'Skipping {setup}: it cannot reach below {blue:.0f} Angstroms.')
+                    setups.remove(setup)
 
     # Files with the outcome of the runs, kept so that --report_only works
     label = f'{args.spectrograph}_extra' if args.extra else args.spectrograph
@@ -510,16 +639,14 @@ def main(args):
         unused = science[
             (science['setup'] == setup) & np.logical_not(np.array(science['in_pypeit_file']))
         ]
-        if len(unused) == 0:
-            continue
         rdxdir = outdir / 'REDUX_EXTRA' / args.spectrograph / setup
         pypeit_file = rdxdir / f'{template.stem}_extra.pypeit'
         if not args.report_only:
-            nadded = write_extra_file(
+            nchanged = write_extra_file(
                 template, devsuite / 'RAW_DATA' / args.spectrograph / setup, args.spectrograph,
                 [str(f) for f in unused['filename']], pypeit_file
             )
-            if nadded == 0:
+            if nchanged == 0:
                 continue
         elif not pypeit_file.exists():
             # Not reduced, because none of the exposures could be added
@@ -549,7 +676,7 @@ def main(args):
         )
 
     # Report
-    rows = []
+    rows, slit_rows = [], []
     for setup, (rdxdir, pypeit_file) in jobs.items():
         passed, seconds = outcome[setup]
         rows.append({
@@ -557,10 +684,16 @@ def main(args):
             'seconds': None if seconds is None else round(seconds, 1),
             **report_setup(rdxdir, pypeit_file, args.wave_range)
         })
+        if args.spectrograph.startswith(('keck_lris_red', 'keck_deimos')):
+            slit_rows += report_slits(setup, rdxdir, pypeit_file)
     summary = Table(rows=rows)
     summary.write(summary_file, overwrite=True)
     summary.pprint(max_lines=-1, max_width=-1)
     print(f'Report written to {summary_file}')
+    if len(slit_rows) > 0:
+        slit_file = outdir / f'reduction_{label}_slits.ecsv'
+        Table(rows=slit_rows).write(slit_file, overwrite=True)
+        print(f'Wavelength ranges of the slits written to {slit_file}')
 
 
 if __name__ == '__main__':

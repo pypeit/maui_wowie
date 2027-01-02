@@ -105,7 +105,7 @@ def get_parser():
     data = Path('/Users/xavier/Astronomy/data/MauiWowie')
     parser = argparse.ArgumentParser(description='Stitch the orders of the sky spectra.')
     parser.add_argument(
-        '--spectrograph', choices=sorted(SPECTROGRAPHS), default='keck_hires',
+        '--spectrograph', choices=['keck_hires', 'keck_esi'], default='keck_hires',
         help='Spectrograph to stitch.'
     )
     parser.add_argument(

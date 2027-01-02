@@ -45,6 +45,7 @@ from maui_wowie.sky_model.extract import (
     atlas_contrast, ATLAS_POWER, continuum, find_exposures, koa_id, load_contrast, PRODUCTS,
     rectify, SPECTROGRAPHS, wave_offset
 )
+from maui_wowie.sky_model.multislit import continuum_width
 
 
 def get_parser():
@@ -293,7 +294,6 @@ def search_models(spectrograph, paranal, spacing, outfile):
     outfile : :class:`pathlib.Path`
         Output table.
     """
-    width = SPECTROGRAPHS[spectrograph]['continuum']
     files = sorted((PRODUCTS / spectrograph / 'models').glob('sky_model_*.fits'))
     if len(files) == 0:
         raise FileNotFoundError(f'No models of {spectrograph}.')
@@ -305,6 +305,10 @@ def search_models(spectrograph, paranal, spacing, outfile):
             )
             flags, nexp = hdu['FLAGS'].data, hdu['NEXP'].data
             power = hdu[0].header['RESOLVE']
+        width = SPECTROGRAPHS[spectrograph]['continuum']
+        if width is None:
+            # It depends on the resolution
+            width = continuum_width(6700. / power)
         # The models are less noisy than the exposures, so that fainter lines
         # of the atlas are seen
         fine = np.arange(wave[0] - 20, wave[-1] + 20, 0.05)

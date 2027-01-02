@@ -290,12 +290,31 @@ HIRES model at its resolution and masks the excess; its scale needs OH
 lines on both sides of the signal.  The settings of each spectrograph are in
 `SPECTROGRAPHS` in `extract.py`.  Diffuse [S II] at 6718 and 6732 Ang can look
 like the signal at this resolution.
+Notes from Reduce prompt #4 (see its log): use `REDUX_EXTRA` instead of
+`REDUX_OUT` for the four setups that are in both.  Some wavelengths are off by
+more than the 0.6 Ang that the extraction allows: about 22.6 Ang in
+`long_1200_7500_d560`, 3 Ang in `long_400_8500_longread`, and 3 to 5 Ang in
+`long_300_5000`.  Leave out the two twilight exposures, and the slits of
+`multi_400_8500_d560` listed there.
 Use Opus 5.6.  Log your work in Logs.
 
 6. Build the sky models for DEIMOS, one per setup, with the code from
 prompt #5, including the search for the signal.  Where both detectors of
 a mosaic pair were reduced, make the blue and red halves of a slit one
 spectrum; `1200G_M_5500` has only one half.
+Notes from prompt #5: the code is `sky_model/multislit.py`.  For DEIMOS it
+needs an entry in `SPECTROGRAPHS` (`extract.py`), the dispersions for
+`wave_step`, slit widths, and a step that joins the two halves of a slit;
+`combine_lris` in `combine.py` can be reused.  Expect the signal in every
+slit, with a strength that depends on the position of the slit.
+Notes from Reduce prompt #5 (see its log): use `REDUX_EXTRA` instead of
+`REDUX_OUT` for the six setups that are in both; for `830G_M_9000_dither` this
+is essential, as the other version has no sky.  `600ZD_M_6500` and
+`830G_M_8500` show no signal, so they need no fill at 6700 Ang.  Leave out
+slits 977 and 1825 of `1200G_M_5500`.  Its airglow lines are outside most
+of the `OFFSET_WINDOWS`, and `measure_fwhm` fails where 6490-6950 Ang is not
+covered.  Only `830G_M_8500` has its detectors apart (DET03 and DET07); the
+others are mosaics, in which a slit is already one spectrum.
 Use Opus 5.6.  Log your work in Logs.
 
 7. Summarize.  Write a table of every sky model (spectrograph, setup,
@@ -309,6 +328,14 @@ Mauna Kea light pollution, e.g., Ne, Na and Hg lamps) and the limitations
 of each model.  Also tabulate the exposures of all spectrographs that show
 the Maui Wowie signal, with UT date and time.  Add a short README
 describing the files.
+Draft a message to the PypeIt team (do not send it): the sky spectrum
+`sky_LRISr_600_7500_5460_7950.fits` in PypeIt contains the signal at 6702 and
+6721 Ang, and our `long_600_7500_d560` model is the suggested replacement.
+Say that it is from one exposure, covers 5548-7498 Ang where the present file
+covers 5403-7954 Ang, and has lines filled in at 6689-6713 Ang; attach a figure
+of the two.  First check that PypeIt's flexure correction works with the model.
+In `signal_regions.ecsv` of LRIS, only `kind` = `signal` is the signal;
+`unknown` is the feature at 6553 Ang in the Mark4 exposures.
 Use Opus 5.6.  Log your work in Logs.
 
 ### Figures
@@ -379,6 +406,24 @@ Question from Claude (Sky models prompts #3 and #4, 2026-12-30):
    and for the filled bins of the setups. I have kept `HS1700`, as you asked;
    the bins are flagged. The ESI models are nearly unaffected.
 >A. Yes, let's use Paranal for the filled bins.
+
+Questions from Claude (Sky models prompt #5, 2027-01-01):
+
+4. **Should I also mask the feature at 6553 A in the Mark4 models?** In
+   `mark4_long_400_8500_d560` (2021-10-11) it fills the slit evenly and rises from
+   0.4 to 0.6 to 1.7 times the continuum over three exposures in 24 minutes, so it is not airglow. It is
+   also in the Mark4 exposure of 2023-04-17, and in no other LRIS exposure. I do not
+   know what it is. I recommend masking it and filling it from HIRES. It is still in
+   both models.
+>A.  Yes, mask and fill from HIRES
+
+5. **Is the sky spectrum that PypeIt ships for LRIS red to be replaced?**
+   `sky_LRISr_600_7500_5460_7950.fits` contains the signal (6702 and 6721 A,
+   equivalent width 20 A). PypeIt uses such files to measure flexure. I recommend
+   telling the PypeIt team once prompt #7 is done, with our `long_600_7500_d560`
+   model as the candidate. It is from one exposure and starts at 5548 A. I have not
+   changed PypeIt.
+>A.  Yes, we should tell the team and suggest the new model
 
 ### Prep
 
@@ -717,6 +762,23 @@ Question from Claude (Reduce prompt #3, 2026-12-30):
    from the WR 98a exposure alone (1450 s, clean, but with nebular lines and
    the signal). See Logs/Reduce, prompt #3.
 >A. Agreed, leave both of those out
+
+Question from Claude (Reduce prompt #4, 2026-12-31):
+
+6. **Should I leave the two 600/10000 long-slit setups out of the LRIS sky
+   models?** `long_600_10000_d680` (current and mark4 detectors) starts at
+   7327 and 7292 A, so it covers only the last 200 A of 5000-7500 A and not the
+   range of the signal. I recommend leaving both out.
+>A. Yes, leave those two out. (Answered in the chat, 2027-01-01.)
+>A. Yes, leave both out
+
+Question from Claude (Reduce prompt #5, 2027-01-01):
+
+7. **Should I also reduce the red half of `1200G_M_5500`?** The dev-suite file reduces only
+   detector 2, which ends at 5400-5700 A. Detector 6 should cover about 5600-6900 A, with
+   eight exposures on one night (2018-03-15), i.e., the signal range at high resolution.
+   I recommend it, with the mosaic (2,6), in `REDUX_EXTRA`; about an hour. The dev suite
+   has not tested this, so it may need other parameters.
 
 
 ## Logs
@@ -1137,6 +1199,216 @@ in Paranal, and differs in wavelength between nights:
 - Throwaway check, plotted in `keck_esi/esi_line_check.png` in the folder above.
 
 I added these facts to Sky models prompt #4, and a question in Q&A/Reduce.
+
+#### 2026-12-31 -- Prompt #4: LRIS red reductions
+
+There were no new answers in Q&A/Reduce since prompt #3.
+
+Code: `maui_wowie/sky_model/run_devsuite.py`, extended for LRIS. Run as
+
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_lris_red -t 5
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_lris_red_orig \
+        -t 2 -s long_150_7500_d500 long_300_5000 long_400_8500_d560 long_600_10000_d460 \
+        long_831_8200_d460 multi_600_5000_d500 long_1200_7500_d560
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_lris_red_mark4 \
+        -t 2 -s long_400_8500_d560 long_600_10000_d680 multi_600_10000_slitmask
+
+and with `--extra` for the setups below. PypeIt and the dev suite were not modified.
+
+Output:
+
+- `REDUX_OUT/keck_lris_red` (7.4 GB), `keck_lris_red_orig` (2.6 GB) and
+  `keck_lris_red_mark4` (3.6 GB).
+- `REDUX_EXTRA/keck_lris_red*` (8.0 GB), in
+  `/Users/xavier/Astronomy/data/MauiWowie/sky_model/`. These hold all science frames
+  of the setup, so use them instead of the `REDUX_OUT` versions.
+- `reduction_keck_lris_red*.ecsv`, and **`reduction_keck_lris_red*_slits.ecsv` with the
+  wavelength range of every slit**, in the same folder.
+
+**All 20 setups and all 4 `--extra` runs completed**, in 33 minutes, with up to 13
+setups at a time. Every science frame is in a `spec2d` file. "det" is given where
+only one of the two detectors was reduced; slits are per exposure, without alignment boxes;
+"signal" is the number of slits that cover 6690-6745 A:
+
+| Setup | Frames | Time (min) | Slits | Blue end (A) | Red end (A) | Signal |
+|---|---|---|---|---|---|---|
+| **LRIS red** `long_150_7500_d560` (det 2) | 1 | 2 | 1 | 1266 | 13984 | 1 |
+| `long_400_8500_longread` (det 2) | 1 | 2 | 1 | 5429 | 10286 | 1 |
+| `long_600_7500_d560` | 1 | 6 | 2 | 5548 | 8824 | 2 |
+| `long_600_10000_d680` | 1 | 5 | 2 | 7327 | 10627 | 0 |
+| `long_1200_7500_d560` (det 1) | 1 | 1 | 1 | 5481 | 7135 | 1 |
+| `mulit_831_8200_d560` (det 2) | 1 | 11 | 19 | 6462-7252 | 8843-9641 | 5 |
+| `multi_400_8500_d560` | 1 | 7 | 28 | 2296-5411 | 8125-10214 | 28 |
+| `multi_600_5000_d560` | 1 | 9 | 22 | 4717-6074 | 7978-9331 | 22 |
+| `multi_900_5500_d560` (det 1) | 1 | 5 | 3 | 5237-5441 | 7442-7760 | 3 |
+| `multi_1200_9000_d680` (det 2) | 1 | 6 | 7 | 7667-7896 | 9283-9514 | 0 |
+| **Original** `long_150_7500_d500` | 1 | 5 | 1 | 2094 | 14071 | 1 |
+| `long_300_5000` | 1 | 2 | 1 | 5009 | 9844 | 1 |
+| `long_400_8500_d560` | 1 | 2 | 1 | 5572 | 9382 | 1 |
+| `long_600_10000_d460` | 1 | 3 | 1 | 7573 | 10167 | 0 |
+| `long_831_8200_d460` | 1 | 1 | 1 | 5074 | 6945 | 1 |
+| `long_1200_7500_d560` (100 s) | 1 | 3 | 1 | 6328 | 7627 | 1 |
+| `multi_600_5000_d500` | 1 | 5 | 14 | 3874-4943 | 6430-7483 | 11 |
+| **Mark4** `long_400_8500_d560` | 1 | 9 | 1 | 4623 | 9492 | 1 |
+| `long_600_10000_d680` | 2, coadded | 2 | 1 | 7292 | 10608 | 0 |
+| `multi_600_10000_slitmask` | 1 | 9 | 20 | 6035-7191 | 9326-10486 | 8 |
+| **Extra** `multi_400_8500_d560` | 13 | 32 | 28 | as above | | 28 |
+| extra: `multi_600_5000_d560` | 4 | 19 | 22 | as above | | 22 |
+| extra: original `long_400_8500_d560` | 2 | 2 | 1 | as above | | 1 |
+| extra: mark4 `long_400_8500_d560` | 3 | 12 | 1 | as above | | 1 |
+
+**Skipped:**
+
+- Cannot reach below 7500 A: `multi_1200_9000_d680_1x2` and mark4
+  `multi_1200_9000_d680`. This is from the grating and the central wavelength, for a slit
+  at the edge of the mask (`bluest_wavelength`).
+- No science frame: `long_300_5000_d560`; original `long_600_7500_d680` (standard only) and
+  `long_900_5500_d560` (only EG 5, a standard star, 120 s).
+- Four setups were too close to call from the header, so I reduced them. Two do not reach
+  7500 A: original `long_600_10000_d460`, and detector 2 of `multi_1200_9000_d680`
+  (its other detector, and its 2 unused frames, were not reduced).
+
+**`--extra` needed two corrections for LRIS:**
+
+- One mark4 frame has no central wavelength in its header, and was rejected as another
+  configuration. A missing value is now ignored; the grating angle is still compared.
+- A comment such as `#badframe` before a file name is now recognized, and printed.
+
+I checked the copied PypeIt files against the originals: only the raw path and the added
+frames differ.
+
+**Problems with the data:**
+
+- **Two exposures were taken in twilight and are not night sky.** Original
+  `long_1200_7500_d560` (LR.20061121.58034, Sun at -6.6 deg) shows the solar spectrum.
+  LR.20051030.56068, the "badframe" of original `long_400_8500_d560` (Sun at -10.7 deg), is
+  seven times brighter than the other exposure of that setup. That other one also started
+  before the end of the night (Sun at -13.9 deg); its continuum is not pure sky.
+- **Wavelengths are off in three long-slit setups**, by comparison with airglow lines
+  and Paranal. All three were reduced by `pypeit_test` with the unchanged dev-suite
+  files. Offsets in A, from the arc alone and after PypeIt's flexure correction (which is
+  included in the `spec2d` wavelengths):
+
+  | Setup | Arc alone | PypeIt's correction | Final |
+  |---|---|---|---|
+  | `long_1200_7500_d560` | -17.7 | -5.1 (-12.7 pixels) | -22.7 |
+  | `long_400_8500_longread` | -2.5 to -2.8 | none | same |
+  | original `long_300_5000` | +0.5 to +0.7 | +3.5 (+1.5 pixels) | +3.7 to +3.9 |
+
+  In the first, the true shift is about 44 pixels (the arc was taken eight hours later).
+  PypeIt searches only to 20 (`spec_maxshift`), and found a false match. In the second,
+  the dev-suite file turns the correction off ("sky is bad. Flexure fails"). In the
+  third, the arc is good and the correction itself is wrong; I have not established why.
+  Mark4 `long_400_8500_d560`, as a check, improves from +1.0 to -0.4 A.
+  The airglow lines give nearly the same shift at 5579 and 6302 A, so they can
+  correct all three.
+- **Bad slits in `multi_400_8500_d560`:** the arc fits are good, but the wavelength image is
+  distorted, probably by the fit of the tilts (from a science frame). Worst are 723 and 927
+  on DET01 (3 to 10 A). 511 and 561 on DET01, and 16, 90, 194, 268, 350, 527 and 561 on DET02
+  are off by more than 1.2 A somewhere in 5500-7500 A. The other 17 are good to about 1 A.
+- Elsewhere the airglow lines agree with Paranal to about 0.9 A or better, except at
+  5900-6300 A in original `long_400_8500_d560` (1 to 1.7 A). The
+  two 150/7500 setups are good to 1 to 3 A (pixels of 3 and 6 A).
+- `long_300_5000` has strong H alpha, which is a nebula at the target and not sky.
+- The dev-suite file of mark4 `long_600_10000_d680` coadds its two exposures, so there is
+  one sky spectrum for both.
+- PypeIt found no object in some exposures, so they have no `spec1d` file:
+  `long_1200_7500_d560`, `long_150_7500_d560`, `multi_1200_9000_d680` and the twilight
+  "badframe". The sky is in the `spec2d` files.
+
+**The signal is in at least one LRIS exposure.** `long_400_8500_longread` (UT 2018-10-03
+13:53, 900 s) has a line at 6705.3 A (corrected for the shift) with an equivalent width of
+about 130 A, seven times higher than the OH line at 6865 A. Paranal has nothing like it.
+
+- Weaker excesses at 6695-6703 A are possible in `multi_400_8500_d560` (they seem to change
+  from exposure to exposure), `multi_600_5000_d560`, `long_600_7500_d560`,
+  `mulit_831_8200_d560` and mark4 `long_400_8500_d560`. They are a few to 10 A wide, and
+  blended with OH lines, so this quick comparison cannot confirm them.
+- `multi_900_5500_d560` shows no excess.
+- The proper search belongs to Sky models prompt #5, to which I added these facts.
+
+#### 2027-01-01 -- Prompt #5: DEIMOS reductions
+
+Code: `maui_wowie/sky_model/run_devsuite.py`. Run as
+
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_deimos -t 3 \
+        -s 600ZD_M_6500 1200G_M_7750 830G_L_8100 830G_LVM_8400 830G_M_8100_26 \
+        830G_M_8500 830G_M_9000_dither 1200G_M_5500 600ZD_tilted
+    conda run -n pypeit14 python -m maui_wowie.sky_model.run_devsuite keck_deimos --extra \
+        -t 2 -s 600ZD_M_6500 1200G_M_5500 830G_L_8100 830G_M_8100_26 600ZD_tilted \
+        830G_M_9000_dither
+
+The two ran at the same time, with five setups in parallel, and took three hours.
+PypeIt and the dev suite were not modified.
+
+Output:
+
+- `REDUX_OUT/keck_deimos` (33 GB) and `REDUX_EXTRA/keck_deimos` (30 GB). 879 GB were
+  free before.
+- `reduction_keck_deimos.ecsv` and `reduction_keck_deimos_extra.ecsv`, and the wavelength
+  range of every slit in the same names with `_slits`.
+- Logs in `sky_model/logs_deimos/`.
+
+**All 9 setups (12 tests) and all 6 `--extra` runs completed.** "Signal" is the number of
+slits that cover 6690-6745 A; alignment boxes are left out.
+
+| Setup | Detectors | Exposures | Time (min) | Slits | Blue end (A) | Red end (A) | Signal |
+|---|---|---|---|---|---|---|---|
+| `600ZD_M_6500` | all four mosaics | 1 | 132 | 86 | 3525-4753 | 8687-9948 | 86 |
+| `1200G_M_7750` | (3,7) | 3, coadded | 65 | 34 | 6224-6652 | 8851-9279 | 34 |
+| `830G_L_8100` | (3,7) | 1 | 14 | 1 | 6207 | 10052 | 1 |
+| `830G_LVM_8400` | (3,7) | 1 | 13 | 5 | 6500-6509 | 10330-10340 | 5 |
+| `830G_M_8100_26` | (2,6) | 1 | 10 | 1 | 6270 | 10106 | 1 |
+| `830G_M_8500` | 3 and 7, not as a mosaic | 1 | 60 (twice) | 26 | 6422-7053 | 10251-11430 | 13 |
+| `830G_M_9000_dither` | (4,8) | 2, subtracted | 43 | 29 | 6819-7492 | 10616-11306 | 0 |
+| `1200G_M_5500` | 2 | 1 | 10 | 13 | 4179-4367 | 5402-5708 | 0 |
+| `600ZD_tilted` | (1,5) | 1 | 47 | 21 | 5218-6046 | 10439-11303 | 21 |
+| **Extra** `600ZD_M_6500` | as above | 2 | 166 | 86 | | | 86 |
+| extra: `1200G_M_5500` | | 8 | 37 | 13 | | | 0 |
+| extra: `830G_L_8100` | | 5 | 48 | 1 | | | 1 |
+| extra: `830G_M_8100_26` | | 2 | 13 | 1 | | | 1 |
+| extra: `600ZD_tilted` | | 2 | 45 | 21 | | | 21 |
+| extra: `830G_M_9000_dither` | | 2, not subtracted | 34 | 29 | | | 0 |
+
+Times are from five setups running at once. Mosaics are pairs of a blue and a red detector.
+
+- The dev-suite file of `830G_M_9000_dither` subtracts each exposure from the other, which
+  removes the sky. **`--extra` now also reduces such setups without the subtraction.** The
+  median sky at 7200-7500 A is 36 to 38 counts there, and +/-2 in the dev-suite version.
+- The dev-suite file of `1200G_M_7750` coadds its three exposures, so there is one sky
+  spectrum. The last exposure ends with the Sun at -13.3 deg.
+- `1200G_M_5500` uses only the blue detector (2), so it never reaches the signal. Its red
+  half is on detector 6, which the dev-suite file does not reduce.
+- I compared the PypeIt files for `--extra` with the originals: only the raw path, the added
+  frames and, for the dither, `comb_id` and `bkg_id` differ.
+
+**Wavelengths** (all slits, against the airglow lines of the HIRES model):
+
+- Good to 0.5 A or better in every slit that could be measured in the eight setups other
+  than `1200G_M_5500`. In `830G_M_9000_dither`, 10 of the 29 slits start too close to 7500 A
+  to be measured.
+- In `1200G_M_5500`, slits 977 and 1825 are off by -38 and +8 A at 5579 A; slit 731 is off by
+  about -2.5 A at 5199 A, and slit 493 by -1 to -3 A at 5579 A. Eight of the 13 slits do
+  not reach the 5579 A line, so they are checked only with the faint line at 5199 A (good
+  to about 1 A).
+
+No exposure was taken in twilight. The Moon was up in `600ZD_tilted` (61% illuminated) and
+in `830G_M_8500` (26%). `600ZD_M_6500` starts with the Sun at -13.8 deg.
+
+**First look for the signal** (median of the slits, not the proper search):
+
+- **No signal in `600ZD_M_6500` (2015-10-10, both exposures) and `830G_M_8500`
+  (2010-09-13).** These are the first low-resolution exposures without it; it is in all
+  32 of LRIS.
+- It is in `600ZD_tilted` (6709 A, equivalent width 5 and 4 A), `830G_LVM_8400` (6717 A,
+  5 A), `830G_M_8100_26` (6717 A, 3 to 4 A), `830G_L_8100` (6716 A, about 1 A) and
+  `1200G_M_7750` (6717 A, about 1 A).
+- Near 6717 A the signal is next to [S II] 6718 A. The shape, with a wing to the blue, and
+  the weak 6733 A line speak against [S II] alone, but in `830G_M_8100_26` [S II] and
+  [N II] are present too.
+
+Also changed: `extract.py` divided by PypeIt's velocity correction, which is 0 when a file
+asks for the observatory frame (`830G_M_8500`). It is now ignored in that case.
 
 ### Figures
 
@@ -1621,3 +1893,123 @@ above that bins are filled in from `HS1700`.
   combined and ESI models are not affected. In the setups `J0100_H204Hr` ECH -0.82 and
   `J1723` ECH 0.08, the filled bins reach 6718.5 and 6718.3 A and include the edge of
   the first feature (up to 0.10 and 0.05 e-/s/A/arcsec2).
+
+#### 2027-01-01 -- Prompt #5: LRIS red sky models
+
+**Result: 15 sky models, and the signal is in every one of the 32 LRIS red
+exposures.** It is masked in all of them and filled in from the combined HIRES
+model. No model has an excess left at 6675-6745 A.
+
+Code:
+
+- `maui_wowie/sky_model/multislit.py` (new; 50 s). Extracts every slit, corrects the
+  wavelengths, takes the median over the slits, measures the resolution from the
+  airglow, and masks the signal.
+- `combine.py keck_lris_red` makes the models. `search_comb.py --models
+  --spectrograph keck_lris_red` lists their lines.
+- `maui_wowie/plots/sky_models_lris.py` (new) makes the figure.
+- `extract.py`: the edges of the slits now follow PypeIt's spatial flexure (up to 13
+  pixels in LRIS). I reran HIRES and ESI through extraction, stitching and models:
+  all files are identical to the existing ones.
+
+Products in `/Users/xavier/Astronomy/data/MauiWowie/sky_model/keck_lris_red/`:
+`exposures/`, `stitched/`, `models/`, `signal_regions.ecsv`, `model_lines.ecsv` and
+`sky_models_signal.pdf` (start with this one).
+
+| Model | R at 6700 A | FWHM | Exposures | Range | Filled in (A) |
+|---|---|---|---|---|---|
+| `long_1200_7500_d560` | 4188 | 1.6 A | 1 | 5505-7157 A | 6694-6716 |
+| `long_150_7500_d560` | 389 | 17.2 A | 1 | 5002-7498 A | 6652-6780 |
+| `long_400_8500_longread` | 971 | 6.9 A | 1 | 5431-7499 A | 6670-6757 |
+| `long_600_7500_d560` | 1887 | 3.6 A | 1 | 5548-7498 A | 6689-6713 |
+| `mark4_long_400_8500_d560` | 1044 | 6.4 A | 3 | 5001-7499 A | 6541-6565, 6674-6730 |
+| `mark4_multi_600_10000_slitmask` | 1492 | 4.5 A | 1 | 6036-7498 A | 6545-6561, 6689-6708 |
+| `mulit_831_8200_d560` | 2334 | 2.9 A | 1 | 6461-7500 A | 6559-6570, 6580-6591, 6688-6724 |
+| `multi_400_8500_d560` | 967 | 6.9 A | 13 | 5001-7497 A | 6681-6720 |
+| `multi_600_5000_d560` | 1444 | 4.6 A | 4 | 5002-7498 A | 5002-5017, 5868-5886, 6556-6574, 6577-6594, 6684-6756 |
+| `multi_900_5500_d560` | 2087 | 3.2 A | 1 | 5238-7499 A | 6673-6688, 6691-6726 |
+| `orig_long_150_7500_d500` | 349 | 19.2 A | 1 | 5002-7494 A | 6630-6798 |
+| `orig_long_300_5000` | 761 | 8.8 A | 1 | 5006-7498 A | 5860-5893, 6533-6601, 6662-6756 |
+| `orig_long_400_8500_d560` | 726 | 9.2 A | 1 | 5572-7499 A | 6681-6716 |
+| `orig_long_831_8200_d460` | 1948 | 3.4 A | 1 | 5074-6944 A | 6669-6737 |
+| `orig_multi_600_5000_d500` | 1062 | 6.3 A | 1 | 5001-7480 A | 6690-6761 |
+
+All models are from a single night. Only `multi_400_8500_d560` (13),
+`multi_600_5000_d560` (4) and `mark4_long_400_8500_d560` (3) have three or more
+exposures; the other 12 have one. The names of the two older and newer detectors
+start with `orig_` and `mark4_`, because the folders share names.
+
+The signal:
+
+- **It fills every slit** that was checked, in all masks, so the median over the slits
+  does not remove it.
+- **Its strength varies a lot.** The equivalent width is 1 A (2005-10-30, in twilight)
+  to 142 A (2018-10-03 13:53 UT, 20 times the continuum); most are 5 to 20 A.
+- **It drifts.** On 2017-03-20 its center moves from 6696 to 6702 A between 06:25 and
+  09:07 UT, in 11 exposures of one mask.
+- **It depends on the position of the slit.** At 08:36 UT that night, slits with 6700 A
+  on detector rows 560-1020 have 14 to 16 A (one has 10 A), those on rows 1120-1180 have
+  8 to 10 A, and those on rows 1240-1440 have 4 to 7 A. At 06:25 UT the same slits have
+  12 to 21 A. Light from the sky should not do this, which suggests light inside
+  the telescope or the instrument.
+- There are often weaker components at 6680-6683 and 6719 A. I therefore search from
+  6675 A, and not from 6690 A as for HIRES.
+
+The sky spectrum in PypeIt (`sky_LRISr_600_7500_5460_7950.fits`):
+
+- **It has the signal too**, at 6702 and 6721 A, with an equivalent width of 20 A.
+- The continuum agrees in shape with `long_600_7500_d560`. Relative to the
+  continuum the airglow lines of our model are weaker, as expected for another night
+  (model / archive: median 0.78, 16-84% 0.58-0.92, over all bins).
+- Its resolution is 4.5 A, against 3.6 A in our model.
+
+Wavelengths: corrected slit by slit, by -22.8 A in `long_1200_7500_d560`, -2.8 A in
+`long_400_8500_longread`, +3.4 A in `orig_long_300_5000`, and less than 1.2 A elsewhere.
+The listed slits of `multi_400_8500_d560` are left out. One of 19 slits of
+`mulit_831_8200_d560` was rejected by the code.
+
+Choices:
+
+- Wherever all exposures have the signal, the lines come from HIRES and the level from
+  the sky at 6610-6820 A next to it. This agrees with a separate fit to the spectrum
+  within 3% of the continuum, except for `long_1200_7500_d560` (5%) and
+  `mark4_multi_600_10000_slitmask` (10%).
+- The lines of nebulae are masked in `LR.20061029.52010`, the four exposures of
+  2018-12-06, and `LR.20160905.28862`. At 6719 A, [S II] and the signal
+  overlap, so the label there is uncertain. The bins are masked either way.
+- The area of a pixel on the sky (`PIXAREA`) is only known for the long slits; it is 0
+  for the masks, whose slit widths are not in the headers.
+
+Limits:
+
+- `orig_long_400_8500_d560` was taken in twilight, and its continuum is not that of the
+  night sky. A bump of about 5% at 6722 A is left in it.
+- `mark4_multi_600_10000_slitmask` is below the cutoff of its dichroic (6800 A), and has
+  only 2 to 8 slits at 6250-6700 A. The spikes at 6266 and 6426 A are probably cosmic
+  rays.
+- `orig_long_831_8200_d460` has a strong line at 5942.6 A that is not airglow, perhaps
+  also a cosmic ray, and strong H alpha.
+- `multi_900_5500_d560`, `orig_long_150_7500_d500` and `orig_long_300_5000` have the
+  Ne I lamp line at 7034 A. It is flagged `LAMP`, not removed.
+- In the two 150-line models the filled range is 130-170 A wide.
+
+Checks: no NaN in any file, the FITS files pass verification, and P16 <= P84. PypeIt and
+the dev suite were not changed.
+
+#### 2027-01-01 -- Answers to Q&A/Sky models questions 4 and 5
+
+- **The 6553 A feature is masked** in the four Mark4 exposures and filled in from HIRES
+  (6541-6565 A in `mark4_long_400_8500_d560`, 6545-6561 A in
+  `mark4_multi_600_10000_slitmask`). It has its own column `UNKNOWN` in `stitched/` and
+  `kind` = `unknown` in `signal_regions.ecsv`, so that it is not counted as the signal.
+  Its equivalent width is 2, 4 and 15 A on 2021-10-11 and 14 A on 2023-04-17.
+- **A fix: the filled lines of `mark4_multi_600_10000_slitmask` were too strong**, also
+  at 6689-6708 A in the first version of this model. Below 6800 A the dichroic cuts the
+  light, and the fill was scaled to the bright lines above it. It is now scaled to the
+  lines at 6600-6820 A.
+- In all LRIS models, bins filled at 6480-6610 A are now scaled to the lines in that
+  range. This changes the H alpha and [N II] bins of `mulit_831_8200_d560`,
+  `multi_600_5000_d560` and `orig_long_300_5000` slightly. The other 10 LRIS models,
+  and those of HIRES and ESI, are unchanged.
+- The message to the PypeIt team is now part of prompt #7. PypeIt is not changed, and
+  nothing was sent.

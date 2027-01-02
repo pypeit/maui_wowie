@@ -88,6 +88,10 @@ REDUX_OUT = Path('/Users/xavier/Projects/PypeIt/PypeIt-development-suite/REDUX_O
 #:     - ``min_blaze``: use an order only where its blaze is above this fraction of
 #:       the peak, if another order covers the wavelength.  The orders of ESI
 #:       overlap so much that nothing is lost.
+#:
+#: The multi-slit spectrographs (LRIS) are extracted by
+#: :mod:`maui_wowie.sky_model.multislit`, which needs only some of these.  There
+#: the width for the continuum depends on the resolution.
 SPECTROGRAPHS = {
     'keck_hires': {
         'names': ('keck_hires', 'keck_hires_orig'),
@@ -103,6 +107,24 @@ SPECTROGRAPHS = {
         'exclude': ('ES.20210605.44946', 'ES.20210605.49525'), 'step': 0.25, 'continuum': 40.,
         'resolved': False, 'max_error': 0.04, 'min_offset': 0.03, 'background': False,
         'min_blaze': 0.35
+    },
+    'keck_lris_red': {
+        'names': ('keck_lris_red', 'keck_lris_red_orig', 'keck_lris_red_mark4'),
+        'redux': [
+            root / name for root in [PRODUCTS / 'REDUX_EXTRA', REDUX_OUT]
+            for name in ['keck_lris_red', 'keck_lris_red_orig', 'keck_lris_red_mark4']
+        ],
+        # Twilight, and the two 600/10000 long-slit setups, which start at 7300 A
+        'exclude': (
+            'LR.20061121.58034', 'LR.20051030.56068', 'r161027_0045', 'r220127_00123'
+        ),
+        'step': None, 'continuum': None, 'resolved': False,
+        # Slits with poor wavelengths, by folder and detector (``spat_id``)
+        'bad_slits': {
+            'multi_400_8500_d560': {
+                'DET01': (511, 561, 723, 927), 'DET02': (16, 90, 194, 268, 350, 527, 561)
+            }
+        }
     }
 }
 
@@ -122,7 +144,7 @@ def get_parser():
         description='Extract the sky spectra of exposures reduced with PypeIt.'
     )
     parser.add_argument(
-        '--spectrograph', choices=sorted(SPECTROGRAPHS), default='keck_hires',
+        '--spectrograph', choices=['keck_hires', 'keck_esi'], default='keck_hires',
         help='Spectrograph to extract.'
     )
     parser.add_argument(
@@ -177,9 +199,10 @@ def koa_id(path):
     Returns
     -------
     koaid : :obj:`str`
-        The identifier, e.g., ``HI.20151102.33523``.
+        The identifier, e.g., ``HI.20151102.33523``, or the name of the raw
+        file if that is not from KOA, e.g., ``r170320_2084``.
     """
-    return path.name.split('_')[1].split('-')[0]
+    return path.name.split('_', maxsplit=1)[1].split('-')[0]
 
 
 def find_exposures(redux, inventory, spectrographs=('keck_hires',), exclude=()):
@@ -367,8 +390,8 @@ def smooth_atlas(path, wave, power):
         The atlas.
     wave : :class:`numpy.ndarray`
         Wavelengths of the model.
-    power : :obj:`float`
-        Resolving power of the model.
+    power : :obj:`float`, :class:`numpy.ndarray`
+        Resolving power of the model; an array if it depends on the wavelength.
 
     Returns
     -------
@@ -384,7 +407,7 @@ def smooth_atlas(path, wave, power):
     for start, end in find_ghosts(fine, contrast):
         inside = (fine > start) & (fine < end)
         flux[inside] = base[inside]
-    kernel = wave * np.sqrt(max(power**-2 - ATLAS_POWER**-2, 0.)) / 2.355
+    kernel = wave * np.sqrt(np.maximum(power**-2 - ATLAS_POWER**-2, 0.)) / 2.355
     return smooth_resample(
         fine, flux, np.zeros(fine.size), np.ones(fine.size, dtype=bool), wave, kernel
     )[0]
@@ -499,6 +522,32 @@ def wave_offset(wave, paranal, limit=0.6, nmin=4):
     return float(np.median(nearest)), len(nearest)
 
 
+def slit_edges(spec2d, order):
+    """
+    Get the edges of an order or a slit.
+
+    Parameters
+    ----------
+    spec2d : :class:`~pypeit.spec2dobj.Spec2DObj`
+        The reduced exposure.
+    order : :obj:`int`
+        Echelle order or, for a multi-slit spectrograph, the ``spat_id`` of the
+        slit.
+
+    Returns
+    -------
+    left, right : :class:`numpy.ndarray`
+        Edges in every row (pixels), with the shift that PypeIt measured between
+        the flat and the exposure.
+    """
+    slits = spec2d.slits
+    numbers = slits.spat_id if slits.ech_order is None else slits.ech_order
+    indx = np.where(numbers == order)[0][0]
+    flexure = None if spec2d.sci_spat_flexure is None else spec2d.sci_spat_flexure
+    left, right, _ = slits.select_edges(flexure=flexure)
+    return left[:,indx], right[:,indx]
+
+
 def sky_pixels(spec2d, order, wave_edges, nspat):
     """
     Select the good pixels of one order and assign them to bins.
@@ -533,14 +582,12 @@ def sky_pixels(spec2d, order, wave_edges, nspat):
     has_object : :obj:`bool`
         Whether PypeIt made an object model for this order.
     """
-    slits = spec2d.slits
-    indx = np.where(slits.ech_order == order)[0][0]
-    left, right, _ = slits.select_edges()
-    left, right = left[:,[indx]], right[:,[indx]]
+    left, right = (edge[:,None] for edge in slit_edges(spec2d, order))
 
     # Position along the slit, from 0 (left edge) to 1 (right edge)
     position = (np.arange(spec2d.sciimg.shape[1])[None,:] - left) / (right - left)
-    vel_corr = 1. if spec2d.vel_corr is None else spec2d.vel_corr
+    # It is 0 if PypeIt was told to keep the observatory frame
+    vel_corr = spec2d.vel_corr if spec2d.vel_corr else 1.
     wave = spec2d.waveimg / vel_corr
 
     # The EXTRACT flag only means that the optimal extraction rejected a pixel
@@ -780,11 +827,10 @@ def order_wavelengths(spec2d, order):
     width : :obj:`float`
         Median width of the slit (pixels).
     """
-    indx = np.where(spec2d.slits.ech_order == order)[0][0]
-    left, right, _ = spec2d.slits.select_edges()
+    left, right = slit_edges(spec2d, order)
     nspec, nspat = spec2d.waveimg.shape
     rows = np.arange(nspec)
-    center = np.clip(np.round((left + right)[:,indx] / 2).astype(int), 0, nspat - 1)
+    center = np.clip(np.round((left + right) / 2).astype(int), 0, nspat - 1)
     wave = spec2d.waveimg[rows,center]
     # A polynomial bridges the pixels without a wavelength
     good = wave > 0
@@ -792,10 +838,11 @@ def order_wavelengths(spec2d, order):
         return np.array([]), np.array([]), 0.
     fit = Polynomial.fit(rows[good], wave[good], 5)
     rows = np.arange(rows[good][0], rows[good][-1] + 1)
-    vel_corr = 1. if spec2d.vel_corr is None else spec2d.vel_corr
+    # It is 0 if PypeIt was told to keep the observatory frame
+    vel_corr = spec2d.vel_corr if spec2d.vel_corr else 1.
     wave, disp = fit(rows) / vel_corr, np.absolute(fit.deriv()(rows)) / vel_corr
     srt = np.argsort(wave)
-    return wave[srt], disp[srt], float(np.median((right - left)[:,indx]))
+    return wave[srt], disp[srt], float(np.median(right - left))
 
 
 def airglow_offset(wave, sky, sigma, paranal, limit=0.6, cap=20., half=0.2, width=12.):
